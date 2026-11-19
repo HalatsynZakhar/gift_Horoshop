@@ -6,10 +6,13 @@ import datetime
 import hashlib
 import hmac
 import logging
+import re
 import sys
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -40,12 +43,24 @@ from horoshop_gifts import (
     save_article_mappings,
 )
 from images_feed import images_feed
+from campaign_manager import (
+    CampaignScheduler,
+    CampaignStorage,
+    ScheduledCampaign,
+    build_campaign_excel,
+    calculate_campaign_plan,
+    countdown_info,
+    format_display_dt,
+    format_iso_dt,
+    parse_datetime,
+)
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
 CONFIG_FILE = PROJECT_DIR / "config.json"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAPPINGS_FILE = PROJECT_DIR / "data" / "article_mappings.json"
+CAMPAIGNS_FILE = PROJECT_DIR / "data" / "scheduled_campaigns.json"
 
 SESSION_COOKIE_NAME = "gifts_session"
 ALT_COOKIE_NAME = "admin_session"
@@ -166,6 +181,15 @@ def parse_bool(value: Any, default: bool = False) -> bool:
 def stored_mappings() -> ArticleMappings:
     with mapping_lock:
         return load_article_mappings(MAPPINGS_FILE)
+
+
+campaign_storage = CampaignStorage(CAMPAIGNS_FILE)
+campaign_scheduler = CampaignScheduler(
+    campaign_storage,
+    get_settings=get_settings,
+    stored_mappings=stored_mappings,
+    check_interval_seconds=30,
+)
 
 
 def add_to_stored_mappings(uploaded_mappings: ArticleMappings) -> ArticleMappings:
@@ -398,6 +422,16 @@ def login_html() -> str:
 
 
 app = FastAPI(title="Подарунки Хорошоп")
+
+
+@app.on_event("startup")
+def on_app_startup() -> None:
+    campaign_scheduler.start()
+
+
+@app.on_event("shutdown")
+def on_app_shutdown() -> None:
+    campaign_scheduler.stop()
 
 
 @app.middleware("http")
@@ -711,12 +745,338 @@ def images_refresh() -> dict[str, Any]:
     return {"status": "refreshing", "url": images_feed.xml_url}
 
 
+# --- Campaign Endpoints ---
+
+
+@app.get("/api/campaigns")
+def list_campaigns_endpoint() -> dict[str, Any]:
+    now = datetime.datetime.now()
+    campaigns = campaign_storage.load_all()
+    results = []
+    for c in campaigns:
+        try:
+            start_dt = parse_datetime(c.start_at)
+            end_dt = parse_datetime(c.end_at)
+            cd = countdown_info(start_dt, end_dt, c.status, now=now)
+        except Exception:
+            cd = {"badge": c.status, "color": "gray", "detail": ""}
+
+        items_cnt = len(c.applied_items) if c.applied_items else len(c.resolved_plans) if c.resolved_plans else len(c.raw_rows)
+        results.append({
+            "id": c.id,
+            "name": c.name,
+            "start_at": c.start_at,
+            "end_at": c.end_at,
+            "start_display": format_display_dt(c.start_at),
+            "end_display": format_display_dt(c.end_at),
+            "status": c.status,
+            "items_count": items_cnt,
+            "raw_count": len(c.raw_rows),
+            "applied_count": len(c.applied_items),
+            "use_mappings": c.use_mappings,
+            "normalize_articles": c.normalize_articles,
+            "created_at": c.created_at,
+            "applied_at": format_display_dt(c.applied_at) if c.applied_at else None,
+            "completed_at": format_display_dt(c.completed_at) if c.completed_at else None,
+            "error_message": c.error_message,
+            "countdown": cd,
+        })
+    return {"campaigns": results, "total": len(results)}
+
+
+@app.get("/api/campaigns/{campaign_id}")
+def get_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
+    c = campaign_storage.get(campaign_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Акцію не знайдено.")
+    data = c.to_dict()
+    now = datetime.datetime.now()
+    try:
+        data["countdown"] = countdown_info(parse_datetime(c.start_at), parse_datetime(c.end_at), c.status, now=now)
+    except Exception:
+        data["countdown"] = {"badge": c.status, "color": "gray", "detail": ""}
+    data["start_display"] = format_display_dt(c.start_at)
+    data["end_display"] = format_display_dt(c.end_at)
+
+    enriched_plans = []
+    for plan in c.resolved_plans:
+        p_item = dict(plan)
+        p_item["primary_info"] = images_feed.get_product_meta(p_item.get("primary_display") or p_item.get("user_primary", ""))
+        p_item["gift_info"] = images_feed.get_product_meta(p_item.get("gift_display") or p_item.get("user_gift", ""))
+        enriched_plans.append(p_item)
+    data["resolved_plans"] = enriched_plans
+
+    enriched_applied = []
+    for item in c.applied_items:
+        a_item = dict(item)
+        a_item["primary_info"] = images_feed.get_product_meta(a_item.get("primary_display") or a_item.get("primary_article", ""))
+        a_item["gift_info"] = images_feed.get_product_meta(a_item.get("gift_display") or a_item.get("gift_article", ""))
+        enriched_applied.append(a_item)
+    data["applied_items"] = enriched_applied
+
+    return data
+
+
+@app.post("/api/campaigns/preview")
+async def preview_campaign_endpoint(request: Request) -> dict[str, Any]:
+    raw_rows = []
+    normalize_articles = True
+    use_mappings = True
+
+    c_login = ""
+    c_password = ""
+    c_token = ""
+
+    content_type = request.headers.get("content-type", "")
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        normalize_articles = parse_bool(form.get("normalize_articles"), True)
+        use_mappings = parse_bool(form.get("use_mappings"), True)
+        c_login = normalize(form.get("login"))
+        c_password = form.get("password") or ""
+        c_token = normalize(form.get("token"))
+        uploaded = form.get("file")
+        if uploaded is not None and hasattr(uploaded, "read") and normalize(getattr(uploaded, "filename", "")):
+            contents = await uploaded.read()
+            if not contents:
+                raise HTTPException(status_code=400, detail="Завантажений Excel-файл порожній.")
+            gift_rows = parse_excel_gifts(contents)
+            raw_rows = [{"primary": r.primary_display, "gift": r.gift_display} for r in gift_rows]
+        pairs_text = normalize(form.get("pairs_text"))
+        if pairs_text:
+            for line in pairs_text.splitlines():
+                parts = [p.strip() for p in re.split(r"[;\t,]", line) if p.strip()]
+                if len(parts) >= 2:
+                    raw_rows.append({"primary": parts[0], "gift": parts[1]})
+    else:
+        body = await request.json()
+        normalize_articles = parse_bool(body.get("normalize_articles"), True)
+        use_mappings = parse_bool(body.get("use_mappings"), True)
+        c_login = normalize(body.get("login"))
+        c_password = body.get("password") or ""
+        c_token = normalize(body.get("token"))
+        raw_rows = body.get("raw_rows", [])
+
+    if not raw_rows:
+        raise HTTPException(status_code=400, detail="Не вказано жодного зв'язку товарів і подарунків.")
+
+    runtime_settings = get_settings()
+    credentials = Credentials(
+        login=c_login or runtime_settings.login,
+        password=c_password or runtime_settings.password,
+        token=c_token,
+    )
+    try:
+        catalog, _ = await asyncio.to_thread(catalog_for, credentials)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Помилка доступу до каталогу Хорошоп: {exc}")
+
+    mappings = stored_mappings() if use_mappings else ArticleMappings.empty()
+    plans = calculate_campaign_plan(raw_rows, catalog, normalize_articles=normalize_articles, mappings=mappings)
+
+    ready_items = []
+    error_items = []
+    for p in plans:
+        ser = serialise_plan(p)
+        ser["primary_info"] = images_feed.get_product_meta(ser.get("primary_display") or ser.get("user_primary", ""))
+        ser["gift_info"] = images_feed.get_product_meta(ser.get("gift_display") or ser.get("user_gift", ""))
+        if p.ready:
+            ready_items.append(ser)
+        else:
+            error_items.append(ser)
+
+    return {
+        "ready_items": ready_items,
+        "error_items": error_items,
+        "total_pairs": len(plans),
+        "ready_count": len(ready_items),
+        "error_count": len(error_items),
+    }
+
+
+@app.post("/api/campaigns/create")
+async def create_campaign_endpoint(request: Request) -> dict[str, Any]:
+    raw_rows = []
+    name = ""
+    start_at_raw = ""
+    end_at_raw = ""
+    normalize_articles = True
+    use_mappings = True
+    activate_now = False
+    c_login = ""
+    c_password = ""
+    c_token = ""
+
+    content_type = request.headers.get("content-type", "")
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        name = normalize(form.get("name"))
+        start_at_raw = normalize(form.get("start_at"))
+        end_at_raw = normalize(form.get("end_at"))
+        normalize_articles = parse_bool(form.get("normalize_articles"), True)
+        use_mappings = parse_bool(form.get("use_mappings"), True)
+        activate_now = parse_bool(form.get("activate_now"), False)
+        c_login = normalize(form.get("login"))
+        c_password = form.get("password") or ""
+        c_token = normalize(form.get("token"))
+
+        uploaded = form.get("file")
+        if uploaded is not None and hasattr(uploaded, "read") and normalize(getattr(uploaded, "filename", "")):
+            contents = await uploaded.read()
+            if not contents:
+                raise HTTPException(status_code=400, detail="Завантажений Excel-файл порожній.")
+            gift_rows = parse_excel_gifts(contents)
+            raw_rows = [{"primary": r.primary_display, "gift": r.gift_display} for r in gift_rows]
+
+        pairs_text = normalize(form.get("pairs_text"))
+        if pairs_text:
+            for line in pairs_text.splitlines():
+                parts = [p.strip() for p in re.split(r"[;\t,]", line) if p.strip()]
+                if len(parts) >= 2:
+                    raw_rows.append({"primary": parts[0], "gift": parts[1]})
+    else:
+        body = await request.json()
+        name = normalize(body.get("name"))
+        start_at_raw = normalize(body.get("start_at"))
+        end_at_raw = normalize(body.get("end_at"))
+        normalize_articles = parse_bool(body.get("normalize_articles"), True)
+        use_mappings = parse_bool(body.get("use_mappings"), True)
+        activate_now = parse_bool(body.get("activate_now"), False)
+        c_login = normalize(body.get("login"))
+        c_password = body.get("password") or ""
+        c_token = normalize(body.get("token"))
+        raw_rows = body.get("raw_rows", [])
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Вкажіть назву акції.")
+    if not start_at_raw:
+        raise HTTPException(status_code=400, detail="Вкажіть дату та час початку акції.")
+    if not end_at_raw:
+        raise HTTPException(status_code=400, detail="Вкажіть дату та час завершення акції.")
+
+    try:
+        start_dt = parse_datetime(start_at_raw)
+        end_dt = parse_datetime(end_at_raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if end_dt <= start_dt:
+        raise HTTPException(status_code=400, detail="Дата завершення має бути пізнішою за дату початку.")
+
+    if not raw_rows:
+        raise HTTPException(status_code=400, detail="Додайте хоча б один зв'язок товару й подарунка (Excel або вручну).")
+
+    runtime_settings = get_settings()
+    credentials = Credentials(
+        login=c_login or runtime_settings.login,
+        password=c_password or runtime_settings.password,
+        token=c_token,
+    )
+    try:
+        catalog, _ = await asyncio.to_thread(catalog_for, credentials)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Помилка доступу до каталогу Хорошоп: {exc}")
+
+    mappings = stored_mappings() if use_mappings else ArticleMappings.empty()
+    plans = calculate_campaign_plan(raw_rows, catalog, normalize_articles=normalize_articles, mappings=mappings)
+
+    ready_plans = [p for p in plans if p.ready]
+    if not ready_plans:
+        raise HTTPException(status_code=400, detail="Жоден товар із списку акції не знайдено в каталозі Хорошоп.")
+
+    campaign_id = f"camp_{datetime.datetime.now().strftime('%Y%m%d')}_{uuid.uuid4().hex[:8]}"
+    campaign = ScheduledCampaign(
+        id=campaign_id,
+        name=name,
+        start_at=format_iso_dt(start_dt),
+        end_at=format_iso_dt(end_dt),
+        status="pending",
+        normalize_articles=normalize_articles,
+        use_mappings=use_mappings,
+        raw_rows=raw_rows,
+        resolved_plans=[serialise_plan(p) for p in plans],
+    )
+    campaign.add_log(f"Акцію створено ({len(ready_plans)} валідних зв'язків з урахуванням варіацій).", "info")
+    campaign_storage.save(campaign)
+
+    now = datetime.datetime.now()
+    if activate_now or (start_dt <= now < end_dt):
+        campaign.add_log("Час початку настав або обрано негайний старт: запуск активації...", "info")
+        ok, msg = await asyncio.to_thread(campaign_scheduler.activate_campaign, campaign_id)
+        campaign = campaign_storage.get(campaign_id) or campaign
+
+    return {"success": True, "campaign": campaign.to_dict()}
+
+
+@app.post("/api/campaigns/{campaign_id}/activate")
+async def activate_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
+    ok, msg = await asyncio.to_thread(campaign_scheduler.activate_campaign, campaign_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    c = campaign_storage.get(campaign_id)
+    return {"success": True, "message": msg, "campaign": c.to_dict() if c else None}
+
+
+@app.post("/api/campaigns/{campaign_id}/complete")
+async def complete_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
+    ok, msg = await asyncio.to_thread(campaign_scheduler.complete_campaign, campaign_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    c = campaign_storage.get(campaign_id)
+    return {"success": True, "message": msg, "campaign": c.to_dict() if c else None}
+
+
+@app.post("/api/campaigns/{campaign_id}/cancel")
+async def cancel_campaign_endpoint(campaign_id: str, request: Request) -> dict[str, Any]:
+    remove_gifts = True
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and "remove_gifts" in body:
+            remove_gifts = bool(body["remove_gifts"])
+    except Exception:
+        pass
+    ok, msg = await asyncio.to_thread(campaign_scheduler.cancel_campaign, campaign_id, remove_gifts=remove_gifts)
+    c = campaign_storage.get(campaign_id)
+    return {"success": ok, "message": msg, "campaign": c.to_dict() if c else None}
+
+
+@app.delete("/api/campaigns/{campaign_id}")
+async def delete_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
+    c = campaign_storage.get(campaign_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Акцію не знайдено.")
+    if c.status == "active":
+        await asyncio.to_thread(campaign_scheduler.complete_campaign, campaign_id)
+    deleted = campaign_storage.delete(campaign_id)
+    return {"success": deleted}
+
+
+@app.get("/api/campaigns/{campaign_id}/export")
+def export_campaign_endpoint(campaign_id: str) -> Response:
+    c = campaign_storage.get(campaign_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="Акцію не знайдено.")
+    content = build_campaign_excel(c)
+    ascii_name = "".join(ch if (ch.isascii() and ch.isalnum()) else "_" for ch in c.name)[:30].strip("_") or "campaign"
+    filename_ascii = f"{ascii_name}_{c.id}.xlsx"
+    filename_utf8 = quote(f"акція_{c.name}_{c.id}.xlsx")
+    return Response(
+        content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_ascii}"; filename*=UTF-8\'\'{filename_utf8}',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 def run_server() -> None:
     import uvicorn
 
     runtime_settings = get_settings()
     configure_service_output(runtime_settings)
     threading.Thread(target=images_feed.load, daemon=True).start()
+    campaign_scheduler.start()
     uvicorn.run(app, host=runtime_settings.host, port=runtime_settings.port)
 
 

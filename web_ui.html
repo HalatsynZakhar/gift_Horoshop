@@ -435,6 +435,256 @@
       from { opacity: 0; transform: scale(.97); }
       to { opacity: 1; transform: scale(1); }
     }
+
+    /* Tab Navigation */
+    .nav-tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 2px solid #d5deeb;
+      margin: 18px 0 20px;
+      padding-bottom: 0;
+      overflow-x: auto;
+    }
+    .nav-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 18px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #556782;
+      background: transparent;
+      border: none;
+      border-bottom: 3px solid transparent;
+      border-radius: 6px 6px 0 0;
+      cursor: pointer;
+      transition: all .15s ease;
+      margin-bottom: -2px;
+      white-space: nowrap;
+    }
+    .nav-tab:hover {
+      color: #172033;
+      background: #edf2f9;
+    }
+    .nav-tab.active {
+      color: #2d67b2;
+      border-bottom-color: #2d67b2;
+      background: #ffffff;
+      box-shadow: 0 -2px 6px rgba(0,0,0,0.03);
+    }
+    .nav-tab-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 10px;
+      font-size: 12px;
+      background: #edf2f9;
+      color: #344258;
+      font-weight: 700;
+    }
+    .nav-tab.active .nav-tab-badge {
+      background: #2d67b2;
+      color: #ffffff;
+    }
+    .tab-pane {
+      display: none;
+    }
+    .tab-pane.active {
+      display: block;
+      animation: fadeIn .15s ease;
+    }
+
+    /* Quick Preset Chips */
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .chip-btn {
+      background: #edf2f9;
+      border: 1px solid #c9d8ea;
+      border-radius: 12px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #24538f;
+      cursor: pointer;
+      transition: all .12s ease;
+      line-height: 1.3;
+    }
+    .chip-btn:hover {
+      background: #2d67b2;
+      border-color: #2d67b2;
+      color: #fff;
+    }
+
+    /* Campaign Status Badges */
+    .camp-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .camp-badge.pending {
+      background: #fff8e6;
+      border: 1px solid #f6d892;
+      color: #8c5b05;
+    }
+    .camp-badge.active {
+      background: #e6f9ed;
+      border: 1px solid #99e4b6;
+      color: #126639;
+    }
+    .camp-badge.active::before {
+      content: "";
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #2bb368;
+      box-shadow: 0 0 0 2px rgba(43, 179, 104, 0.3);
+      animation: pulse 1.2s infinite;
+    }
+    .camp-badge.completed {
+      background: #f1f4f9;
+      border: 1px solid #d0d9e5;
+      color: #55667d;
+    }
+    .camp-badge.cancelled {
+      background: #fdf2f2;
+      border: 1px solid #f5c4c4;
+      color: #8c2e2e;
+    }
+    .camp-badge.error {
+      background: #feeff0;
+      border: 1px solid #f5b8bc;
+      color: #9c2730;
+    }
+
+    /* Campaign Cards */
+    .camp-card {
+      background: #ffffff;
+      border: 1px solid #d8e2ef;
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 4px rgba(23, 32, 51, 0.04);
+      transition: box-shadow .15s ease, border-color .15s ease;
+    }
+    .camp-card:hover {
+      border-color: #b7cbde;
+      box-shadow: 0 4px 12px rgba(23, 32, 51, 0.08);
+    }
+    .camp-card.is-active {
+      border-left: 5px solid #2e9b69;
+    }
+    .camp-card.is-pending {
+      border-left: 5px solid #f4c559;
+    }
+    .camp-card.is-completed {
+      border-left: 5px solid #90a1b9;
+      opacity: 0.92;
+    }
+    .camp-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .camp-card-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #172033;
+      margin: 0 0 4px;
+    }
+    .camp-card-dates {
+      font-size: 13px;
+      color: #556782;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .camp-card-stats {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid #edf2f7;
+      font-size: 13px;
+      color: #4a5a73;
+      flex-wrap: wrap;
+    }
+    .camp-stat-pill {
+      background: #f1f5fa;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-weight: 600;
+    }
+    .camp-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* Modal Tabs */
+    .modal-tab-btn {
+      background: transparent;
+      border: none;
+      border-bottom: 3px solid transparent;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #64748b;
+      cursor: pointer;
+      transition: all .15s ease;
+    }
+    .modal-tab-btn:hover {
+      color: #1e293b;
+    }
+    .modal-tab-btn.active {
+      color: #2d67b2;
+      border-bottom-color: #2d67b2;
+    }
+    .modal-tab-pane {
+      display: none;
+    }
+    .modal-tab-pane.active {
+      display: block;
+    }
+
+    /* Log item styles */
+    .camp-log-item {
+      padding: 8px 12px;
+      border-radius: 4px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 13px;
+      line-height: 1.4;
+      font-family: Consolas, monospace;
+      color: #334155;
+    }
+    .camp-log-item.info {
+      border-left: 4px solid #2d67b2;
+    }
+    .camp-log-item.warn {
+      border-left: 4px solid #f59e0b;
+      background: #fffdf5;
+    }
+    .camp-log-item.error {
+      border-left: 4px solid #ef4444;
+      background: #fff5f5;
+      color: #991b1b;
+    }
   </style>
 </head>
 <body>
@@ -474,89 +724,254 @@
       </div>
     </section>
 
-    <section class="section">
-      <div class="section-head">
-        <h2>Додати подарунок вручну</h2>
-        <p class="section-note">Вказуйте артикул зі сайту, внутрішній артикул Хорошоп або артикул із бази сопоставлень. Якщо артикул розкривається у кілька варіацій, усі знайдені варіації подарунка призначаються всім знайденим варіаціям основного товару.</p>
-      </div>
-      <div class="grid two">
-        <label>Артикул основного товару<input id="primary-display" placeholder="Наприклад, 01063"></label>
-        <label>Артикул подарунка<input id="gift-display" placeholder="Наприклад, GIFT-01"></label>
-      </div>
-      <div id="single-live-preview" class="live-preview-box" style="display:none; margin-top:12px;"></div>
-      <div class="actions">
-        <button id="create-gift" type="button">Додати подарунок</button>
-        <button class="secondary" id="download-report-one" type="button" hidden>Завантажити детальний звіт</button>
-      </div>
-    </section>
+    <!-- Головна навігація по розділах (Таби) -->
+    <nav class="nav-tabs" role="tablist">
+      <button type="button" class="nav-tab active" data-tab="tab-campaigns" role="tab" aria-selected="true">
+        ⏰ Тимчасові акції з автовидаленням
+        <span id="tab-campaigns-badge" class="nav-tab-badge">0</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="tab-gifts" role="tab" aria-selected="false">
+        🎁 Постійні / Разові подарунки
+      </button>
+      <button type="button" class="nav-tab" data-tab="tab-mappings" role="tab" aria-selected="false">
+        🔄 База сопоставлень артикулів
+      </button>
+    </nav>
 
-    <section class="section">
-      <div class="workspace">
-        <div>
-          <div class="section-head"><h2>Масові операції через Excel</h2></div>
-          <div class="options">
-            <label class="checkline"><input id="normalize-articles" type="checkbox" checked> Нормалізувати артикул, якщо його не знайдено</label>
-            <label>База сопоставлень<input id="mapping-file" type="file" accept=".xlsx,.xlsm"><span class="hint">Один рядок — один товар: у кожній заповненій клітинці вкажіть варіант його артикула (подартикули/варіації або технічний артикул Хорошоп). Заголовки необов'язкові.</span></label>
+    <!-- ВКЛАДКА 1: ТИМЧАСОВІ АКЦІЇ З АВТОВИДАЛЕННЯМ -->
+    <div id="tab-campaigns" class="tab-pane active" role="tabpanel">
+      <section class="section" style="padding-top:10px;">
+        <div class="section-head">
+          <div>
+            <h2>🗓️ Створити нову тимчасову акцію</h2>
+            <p class="section-note">Задайте назву, точну дату та час початку й завершення. У момент старту подарунки автоматично створюються в Хорошоп (з урахуванням варіацій із бази сопоставлень), а після закінчення акції — автоматично видаляються.</p>
           </div>
-          <div class="actions">
-            <button class="secondary" id="save-mappings" type="button">Зберегти сопоставлення в базі</button>
-            <a class="link-button secondary" id="export-mappings" href="/api/mappings/export">Завантажити базу (Excel)</a>
-            <button class="secondary" id="clear-mappings" type="button" style="color: #982b3a; border-color: #e4a6b0;">Видалити дані бази</button>
-            <span id="mappings-badge" class="hint" style="align-self: center; margin-left: 6px; font-weight: 700;"></span>
-          </div>
-          <div class="file-drop no-file" id="file-drop" role="button" tabindex="0" aria-label="Вибрати Excel-файл подарунків">
-            <input id="file" type="file" accept=".xlsx,.xlsm">
-            <div>
-              <span class="file-drop-title">Перетягніть Excel-файл подарунків сюди або натисніть для вибору</span>
-              <span class="file-drop-text">Підтримуються .xlsx та .xlsm. Два стовпці: артикул основного товару та артикул подарунка (плюс необов'язковий «Видалити (Так)»).</span>
-              <span class="file-name" id="file-name"></span>
+        </div>
+
+        <div style="background:#fff; border:1px solid #d5deeb; border-radius:8px; padding:20px; box-shadow:0 1px 4px rgba(23,32,51,0.04);">
+          <div style="display:grid; gap:16px;">
+            <label>
+              Назва акції *
+              <input id="camp-name" placeholder="Наприклад: Весняний SALE — Подарунок до конструкторів LEGO">
+            </label>
+
+            <div class="grid two" style="max-width:100%;">
+              <div>
+                <label>
+                  Дата та час початку *
+                  <input type="datetime-local" id="camp-start">
+                </label>
+                <div class="chip-group">
+                  <span style="font-size:11px; color:#627088; align-self:center;">Швидкий вибір:</span>
+                  <button type="button" class="chip-btn" onclick="setCampStartNow()">Зараз</button>
+                  <button type="button" class="chip-btn" onclick="setCampStartToday00()">Сьогодні 00:00</button>
+                  <button type="button" class="chip-btn" onclick="setCampStartTomorrow09()">Завтра 09:00</button>
+                </div>
+              </div>
+
+              <div>
+                <label>
+                  Дата та час завершення *
+                  <input type="datetime-local" id="camp-end">
+                </label>
+                <div class="chip-group">
+                  <span style="font-size:11px; color:#627088; align-self:center;">Тривалість:</span>
+                  <button type="button" class="chip-btn" onclick="setCampEndPlus(1)">+1 день</button>
+                  <button type="button" class="chip-btn" onclick="setCampEndPlus(3)">+3 дні</button>
+                  <button type="button" class="chip-btn" onclick="setCampEndPlus(7)">+7 днів</button>
+                  <button type="button" class="chip-btn" onclick="setCampEndPlus(14)">+14 днів</button>
+                  <button type="button" class="chip-btn" onclick="setCampEndMonth()">Кінець місяця</button>
+                </div>
+              </div>
             </div>
-            <button class="secondary" id="clear-file" type="button" hidden>Відкріпити файл</button>
+
+            <div style="display:grid; grid-template-columns:minmax(0, 1.2fr) minmax(0, 0.8fr); gap:16px;">
+              <div>
+                <span style="font-size:13px; font-weight:700; color:#344258; display:block; margin-bottom:4px;">1. Завантажити Excel-файл акції</span>
+                <div class="file-drop no-file" id="camp-file-drop" role="button" tabindex="0" style="margin-top:0;">
+                  <input id="camp-file" type="file" accept=".xlsx,.xlsm">
+                  <div>
+                    <span class="file-drop-title">Перетягніть Excel-файл або натисніть (.xlsx, .xlsm)</span>
+                    <span class="file-drop-text">Два стовпці: артикул основного товару та артикул подарунка.</span>
+                    <span class="file-name" id="camp-file-name"></span>
+                  </div>
+                  <button class="secondary" id="camp-clear-file" type="button" hidden>Відкріпити</button>
+                </div>
+              </div>
+
+              <div>
+                <span style="font-size:13px; font-weight:700; color:#344258; display:block; margin-bottom:4px;">2. Або вставте список артикулів вручну</span>
+                <textarea id="camp-pairs-text" rows="4" style="width:100%; min-height:94px; padding:8px 10px; border:1px solid #b7c3d5; border-radius:5px; font-family:Consolas, monospace; font-size:13px;" placeholder="Артикул основного ; Артикул подарунка&#10;01063;GIFT-01&#10;01064;GIFT-02"></textarea>
+              </div>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:18px; align-items:center; padding:10px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
+              <label class="checkline" style="min-height:auto;">
+                <input id="camp-use-mappings" type="checkbox" checked>
+                <span>Враховувати базу сопоставлень (автоматично розкривати варіації)</span>
+              </label>
+              <label class="checkline" style="min-height:auto;">
+                <input id="camp-normalize" type="checkbox" checked>
+                <span>Нормалізувати артикули в каталозі</span>
+              </label>
+              <label class="checkline" style="min-height:auto;">
+                <input id="camp-activate-now" type="checkbox">
+                <span title="Якщо позначено, акція буде запущена негайно, навіть якщо дата старту вказана в майбутньому">⚡ Активувати негайно при збереженні</span>
+              </label>
+            </div>
+
+            <div class="actions" style="margin-top:4px;">
+              <button class="secondary" id="camp-preview-btn" type="button">🔍 Перевірити товари та варіації</button>
+              <button id="camp-create-btn" type="button">💾 Запланувати акцію</button>
+            </div>
           </div>
-          <div class="actions">
-            <a class="link-button secondary" href="/api/template?v=3">Завантажити шаблон</a>
-            <button class="secondary" id="preview" type="button">Перевірити Excel</button>
-            <button id="import" type="button">Виконати операції</button>
-            <button class="secondary" id="download-report" type="button" hidden>Завантажити детальний звіт</button>
-            <button class="secondary" id="download-failed" type="button" hidden>Завантажити Excel з помилками</button>
+
+          <!-- Контейнер попереднього перегляду акції -->
+          <div id="camp-preview-container" style="display:none; margin-top:20px; border-top:1px solid #e2e8f0; padding-top:16px;">
+            <div id="camp-preview-summary" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px; align-items:center;"></div>
+            <div id="camp-preview-table-wrap" class="table-wrap"></div>
           </div>
-          <p class="section-note" style="margin-top: 14px;">Для масового видалення спочатку вивантажте поточні подарунки нижче, позначте потрібні рядки «Так» у стовпці «Видалити (Так)» і завантажте цей файл сюди.</p>
         </div>
-        <div class="workflow" aria-label="Порядок масової операції">
-          <div class="workflow-item"><span class="workflow-number">1</span><div><strong>Заповніть шаблон</strong><p>Кожен рядок додає зв'язок між основним товаром і подарунком з автоматичним розкриттям варіацій із бази сопоставлень.</p></div></div>
-          <div class="workflow-item"><span class="workflow-number">2</span><div><strong>Перевірте файл</strong><p>Статус «Готово до операції» означає, що рядок можна передати в Хорошоп.</p></div></div>
-          <div class="workflow-item"><span class="workflow-number">3</span><div><strong>Виконайте операції</strong><p>Поточні подарунки товару не стираються, змінюються тільки зазначені зв'язки.</p></div></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2>📋 Заплановані та активні акції</h2>
+            <p class="section-note">Таймери оновлюються у реальному часі. У потрібний момент подарунки призначаються в Хорошоп, а по завершенні — автоматично видаляються.</p>
+          </div>
+          <div class="actions" style="margin-top:0;">
+            <button class="secondary" id="camp-refresh-list-btn" type="button">🔄 Оновити</button>
+            <input id="camp-search-input" placeholder="🔍 Пошук акцій..." style="max-width:240px; min-height:36px; padding:6px 10px; font-size:13px;">
+          </div>
         </div>
-      </div>
-    </section>
+
+        <div id="campaigns-cards-list">
+          <p class="empty">Завантаження списку акцій...</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- ВКЛАДКА 2: ПОСТІЙНІ / РАЗОВІ ПОДАРУНКИ -->
+    <div id="tab-gifts" class="tab-pane" role="tabpanel">
+      <section class="section" style="padding-top:10px;">
+        <div class="section-head">
+          <h2>Додати подарунок вручну</h2>
+          <p class="section-note">Вказуйте артикул зі сайту, внутрішній артикул Хорошоп або артикул із бази сопоставлень. Якщо артикул розкривається у кілька варіацій, усі знайдені варіації подарунка призначаються всім знайденим варіаціям основного товару.</p>
+        </div>
+        <div class="grid two">
+          <label>Артикул основного товару<input id="primary-display" placeholder="Наприклад, 01063"></label>
+          <label>Артикул подарунка<input id="gift-display" placeholder="Наприклад, GIFT-01"></label>
+        </div>
+        <div id="single-live-preview" class="live-preview-box" style="display:none; margin-top:12px;"></div>
+        <div class="actions">
+          <button id="create-gift" type="button">Додати подарунок</button>
+          <button class="secondary" id="download-report-one" type="button" hidden>Завантажити детальний звіт</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="workspace">
+          <div>
+            <div class="section-head"><h2>Масові операції через Excel</h2></div>
+            <div class="options">
+              <label class="checkline"><input id="normalize-articles" type="checkbox" checked> Нормалізувати артикул, якщо його не знайдено</label>
+              <label>База сопоставлень<input id="mapping-file" type="file" accept=".xlsx,.xlsm"><span class="hint">Один рядок — один товар: у кожній заповненій клітинці вкажіть варіант його артикула (подартикули/варіації або технічний артикул Хорошоп). Заголовки необов'язкові.</span></label>
+            </div>
+            <div class="actions">
+              <button class="secondary" id="save-mappings" type="button">Зберегти сопоставлення в базі</button>
+              <a class="link-button secondary" id="export-mappings" href="/api/mappings/export">Завантажити базу (Excel)</a>
+              <button class="secondary" id="clear-mappings" type="button" style="color: #982b3a; border-color: #e4a6b0;">Видалити дані бази</button>
+              <span id="mappings-badge" class="hint" style="align-self: center; margin-left: 6px; font-weight: 700;"></span>
+            </div>
+            <div class="file-drop no-file" id="file-drop" role="button" tabindex="0" aria-label="Вибрати Excel-файл подарунків">
+              <input id="file" type="file" accept=".xlsx,.xlsm">
+              <div>
+                <span class="file-drop-title">Перетягніть Excel-файл подарунків сюди або натисніть для вибору</span>
+                <span class="file-drop-text">Підтримуються .xlsx та .xlsm. Два стовпці: артикул основного товару та артикул подарунка (плюс необов'язковий «Видалити (Так)»).</span>
+                <span class="file-name" id="file-name"></span>
+              </div>
+              <button class="secondary" id="clear-file" type="button" hidden>Відкріпити файл</button>
+            </div>
+            <div class="actions">
+              <a class="link-button secondary" href="/api/template?v=3">Завантажити шаблон</a>
+              <button class="secondary" id="preview" type="button">Перевірити Excel</button>
+              <button id="import" type="button">Виконати операції</button>
+              <button class="secondary" id="download-report" type="button" hidden>Завантажити детальний звіт</button>
+              <button class="secondary" id="download-failed" type="button" hidden>Завантажити Excel з помилками</button>
+            </div>
+            <p class="section-note" style="margin-top: 14px;">Для масового видалення спочатку вивантажте поточні подарунки нижче, позначте потрібні рядки «Так» у стовпці «Видалити (Так)» і завантажте цей файл сюди.</p>
+          </div>
+          <div class="workflow" aria-label="Порядок масової операції">
+            <div class="workflow-item"><span class="workflow-number">1</span><div><strong>Заповніть шаблон</strong><p>Кожен рядок додає зв'язок між основним товаром і подарунком з автоматичним розкриттям варіацій із бази сопоставлень.</p></div></div>
+            <div class="workflow-item"><span class="workflow-number">2</span><div><strong>Перевірте файл</strong><p>Статус «Готово до операції» означає, що рядок можна передати в Хорошоп.</p></div></div>
+            <div class="workflow-item"><span class="workflow-number">3</span><div><strong>Виконайте операції</strong><p>Поточні подарунки товару не стираються, змінюються тільки зазначені зв'язки.</p></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><h2>Результат останньої операції</h2><p class="section-note">Після перевірки виправте лише рядки зі статусом «Помилка», а рядки «Готово до операції» можна запускати.</p></div>
+        <div class="table-wrap" id="result"><p class="empty">Ще немає результатів.</p></div>
+      </section>
+
+      <section class="section">
+        <div class="section-head">
+          <h2>Поточні подарунки в Хорошоп</h2>
+          <p class="section-note">Список завантажується безпосередньо з Хорошоп. Видалення змінює лише вибрані зв'язки.</p>
+        </div>
+        <div class="table-toolbar">
+          <div class="actions" style="margin-top:0">
+            <button class="secondary" id="refresh" type="button">Оновити список</button>
+            <button class="secondary" id="export" type="button">Вивантажити Excel</button>
+            <button class="danger" id="delete-selected" type="button" disabled>Видалити вибрані</button>
+            <input id="search-registry" placeholder="🔍 Пошук за артикулом або брендом..." style="max-width: 260px; min-height: 36px; padding: 6px 10px; font-size: 13px;">
+            <label class="toggle-control" title="Увімкнути/вимкнути відображення картинок товарів з XML-фіду">
+              <input type="checkbox" id="toggle-images" checked>
+              <span>🖼️ Показувати фото</span>
+            </label>
+          </div>
+          <span class="selection-count" id="selection-count">Вибрано: <strong>0</strong></span>
+        </div>
+        <div class="table-wrap" id="state"><p class="empty">Вкажіть доступ до API та натисніть «Оновити список».</p></div>
+      </section>
+    </div>
+
+    <!-- ВКЛАДКА 3: БАЗА СОПОСТАВЛЕНЬ АРТИКУЛІВ -->
+    <div id="tab-mappings" class="tab-pane" role="tabpanel">
+      <section class="section" style="padding-top:10px;">
+        <div class="section-head">
+          <div>
+            <h2>🔄 База сопоставлень артикулів</h2>
+            <p class="section-note">Сопоставлення пов'язує модифікації та варіації одного товару (розміри, кольори, технічні артикули Хорошоп). Якщо до одного з варіантів призначається подарунок — він автоматично поширюється на всі інші зв'язані варіанти.</p>
+          </div>
+        </div>
+
+        <div style="background:#fff; border:1px solid #d5deeb; border-radius:8px; padding:20px; box-shadow:0 1px 4px rgba(23,32,51,0.04); max-width:850px;">
+          <div style="display:grid; gap:16px;">
+            <label>
+              Файл сопоставлень (Excel)
+              <input id="mapping-file-tab" type="file" accept=".xlsx,.xlsm">
+              <span class="hint">Один рядок — один товар: у кожній заповненій клітинці вкажіть варіант його артикула (подартикули/варіації або технічний артикул Хорошоп). Заголовки необов'язкові.</span>
+            </label>
+
+            <div class="actions">
+              <button class="secondary" id="save-mappings-tab" type="button">Зберегти сопоставлення в базі</button>
+              <a class="link-button secondary" href="/api/mappings/export">📥 Завантажити базу (Excel)</a>
+              <button class="secondary" id="clear-mappings-tab" type="button" style="color: #982b3a; border-color: #e4a6b0;">Видалити дані бази</button>
+              <span id="mappings-badge-tab" class="hint" style="align-self: center; margin-left: 6px; font-weight: 700;"></span>
+            </div>
+
+            <div style="background:#edf5ff; border:1px solid #cce1fb; border-radius:6px; padding:14px; font-size:13px; color:#1e4370; line-height:1.5;">
+              <strong>ℹ️ Як це працює з тимчасовими акціями:</strong>
+              <p style="margin:4px 0 0;">Коли ви плануєте тимчасову акцію і завантажуєте Excel-таблицю, ви можете вказати лише базовий артикул товару (наприклад, <code>01063</code>). Система перевірить базу сопоставлень і автоматично включить у акцію всі його варіації (наприклад, <code>01063-RED</code>, <code>01063-BLUE</code>). Після завершення акції подарунки з усіх варіацій будуть автоматично зняті!</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
 
     <div class="operation-status" id="operation-status" hidden aria-live="polite"></div>
-
-    <section class="section">
-      <div class="section-head"><h2>Результат останньої операції</h2><p class="section-note">Після перевірки виправте лише рядки зі статусом «Помилка», а рядки «Готово до операції» можна запускати.</p></div>
-      <div class="table-wrap" id="result"><p class="empty">Ще немає результатів.</p></div>
-    </section>
-
-    <section class="section">
-      <div class="section-head">
-        <h2>Поточні подарунки в Хорошоп</h2>
-        <p class="section-note">Список завантажується безпосередньо з Хорошоп. Видалення змінює лише вибрані зв'язки.</p>
-      </div>
-      <div class="table-toolbar">
-        <div class="actions" style="margin-top:0">
-          <button class="secondary" id="refresh" type="button">Оновити список</button>
-          <button class="secondary" id="export" type="button">Вивантажити Excel</button>
-          <button class="danger" id="delete-selected" type="button" disabled>Видалити вибрані</button>
-          <input id="search-registry" placeholder="🔍 Пошук за артикулом або брендом..." style="max-width: 260px; min-height: 36px; padding: 6px 10px; font-size: 13px;">
-          <label class="toggle-control" title="Увімкнути/вимкнути відображення картинок товарів з XML-фіду">
-            <input type="checkbox" id="toggle-images" checked>
-            <span>🖼️ Показувати фото</span>
-          </label>
-        </div>
-        <span class="selection-count" id="selection-count">Вибрано: <strong>0</strong></span>
-      </div>
-      <div class="table-wrap" id="state"><p class="empty">Вкажіть доступ до API та натисніть «Оновити список».</p></div>
-    </section>
 
     <section class="section">
       <div class="section-head"><h2>Журнал операцій</h2><p class="section-note">Нові повідомлення з'являються зверху.</p></div>
@@ -578,6 +993,36 @@
       <div class="lightbox-footer">
         <span id="lightbox-art" class="lightbox-art-badge"></span>
         <a id="lightbox-link" href="#" target="_blank" rel="noopener noreferrer" class="lightbox-open-link">Відкрити фото у повний розмір ↗</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНЕ ВІКНО ДЕТАЛЕЙ АКЦІЇ -->
+  <div id="campaign-modal" class="lightbox-overlay" onclick="closeCampaignModal()">
+    <div class="lightbox-dialog" style="max-width: 960px; width: 95%; max-height: 90vh;" onclick="event.stopPropagation()">
+      <button class="lightbox-close" onclick="closeCampaignModal()" title="Закрити (Esc)">✕</button>
+      <div class="lightbox-header" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;">
+        <div style="min-width: 0;">
+          <div id="camp-modal-title" class="lightbox-title" style="word-break: break-word;">Акція</div>
+          <div id="camp-modal-dates" class="lightbox-brand" style="margin-top: 4px;"></div>
+        </div>
+        <div id="camp-modal-badge" style="flex-shrink: 0;"></div>
+      </div>
+      <div style="display: flex; gap: 8px; border-bottom: 1px solid #d5deeb; padding: 0 18px; background: #fafbfc;">
+        <button type="button" class="modal-tab-btn active" id="modal-tab-btn-items" onclick="switchCampaignModalTab('items')">📦 Товари та подарунки (<span id="camp-modal-items-count">0</span>)</button>
+        <button type="button" class="modal-tab-btn" id="modal-tab-btn-logs" onclick="switchCampaignModalTab('logs')">📋 Журнал виконання (<span id="camp-modal-logs-count">0</span>)</button>
+      </div>
+      <div class="lightbox-body" style="padding: 0; min-height: 350px; max-height: 520px; overflow-y: auto; display: block; background: #fff;">
+        <div id="camp-modal-tab-items" class="modal-tab-pane active" style="padding: 16px 18px;">
+          <div id="camp-modal-items-content" class="table-wrap"></div>
+        </div>
+        <div id="camp-modal-tab-logs" class="modal-tab-pane" style="padding: 16px 18px;">
+          <div id="camp-modal-logs-content" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        </div>
+      </div>
+      <div class="lightbox-footer">
+        <button type="button" class="secondary" id="camp-modal-export-btn">📥 Завантажити Excel-звіт</button>
+        <button type="button" class="secondary" onclick="closeCampaignModal()">Закрити</button>
       </div>
     </div>
   </div>
@@ -692,9 +1137,10 @@
         const response = await fetch('/api/mappings/info');
         if (response.ok) {
           const data = await response.json();
-          if (mappingsBadge) {
-            mappingsBadge.textContent = `У базі: ${data.sources} артикулів (${data.rules} зв'язків)`;
-          }
+          const text = `У базі: ${data.sources} артикулів (${data.rules} зв'язків)`;
+          if (mappingsBadge) mappingsBadge.textContent = text;
+          const badgeTab = document.getElementById('mappings-badge-tab');
+          if (badgeTab) badgeTab.textContent = text;
         }
       } catch (_) {}
     }
@@ -1336,9 +1782,548 @@
       }
     });
 
+    // --- РОЗДІЛ: ТИМЧАСОВІ АКЦІЇ З АВТОВИДАЛЕННЯМ ТА НАВІГАЦІЯ ---
+    function initTabs() {
+      const tabs = document.querySelectorAll('.nav-tab');
+      const panes = document.querySelectorAll('.tab-pane');
+      function activateTab(tabId) {
+        tabs.forEach(t => {
+          const isActive = t.dataset.tab === tabId;
+          t.classList.toggle('active', isActive);
+          t.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        });
+        panes.forEach(p => {
+          p.classList.toggle('active', p.id === tabId);
+        });
+        localStorage.setItem('horoshop_active_tab', tabId);
+      }
+      tabs.forEach(t => {
+        t.addEventListener('click', () => activateTab(t.dataset.tab));
+      });
+      const savedTab = localStorage.getItem('horoshop_active_tab') || 'tab-campaigns';
+      activateTab(document.getElementById(savedTab) ? savedTab : 'tab-campaigns');
+    }
+
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function toLocalIso(d) {
+      return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    }
+    function setCampStartNow() {
+      const now = new Date();
+      document.getElementById('camp-start').value = toLocalIso(now);
+      if (!document.getElementById('camp-end').value) setCampEndPlus(3);
+    }
+    function setCampStartToday00() {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      document.getElementById('camp-start').value = toLocalIso(d);
+      if (!document.getElementById('camp-end').value) setCampEndPlus(3);
+    }
+    function setCampStartTomorrow09() {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+      document.getElementById('camp-start').value = toLocalIso(d);
+      if (!document.getElementById('camp-end').value) setCampEndPlus(3);
+    }
+    function setCampEndPlus(days) {
+      const startVal = document.getElementById('camp-start').value;
+      const base = startVal ? new Date(startVal) : new Date();
+      base.setDate(base.getDate() + days);
+      document.getElementById('camp-end').value = toLocalIso(base);
+    }
+    function setCampEndMonth() {
+      const startVal = document.getElementById('camp-start').value;
+      const base = startVal ? new Date(startVal) : new Date();
+      const endOfMonth = new Date(base.getFullYear(), base.getMonth() + 1, 0, 23, 59, 0);
+      document.getElementById('camp-end').value = toLocalIso(endOfMonth);
+    }
+
+    const campFileInput = document.getElementById('camp-file');
+    const campFileDrop = document.getElementById('camp-file-drop');
+    const campFileName = document.getElementById('camp-file-name');
+    const campClearFile = document.getElementById('camp-clear-file');
+
+    function updateCampFileDrop() {
+      const file = campFileInput?.files[0];
+      if (campFileDrop) {
+        campFileDrop.classList.toggle('has-file', Boolean(file));
+        campFileDrop.classList.toggle('no-file', !file);
+      }
+      if (campFileName) {
+        campFileName.textContent = file ? `Прикріплено: ${file.name}` : '';
+      }
+      if (campClearFile) {
+        campClearFile.hidden = !file;
+      }
+    }
+    if (campFileInput && campFileDrop) {
+      campFileInput.addEventListener('change', updateCampFileDrop);
+      campFileDrop.addEventListener('click', event => { if (event.target !== campClearFile) campFileInput.click(); });
+      campFileDrop.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); campFileInput.click(); } });
+      ['dragenter', 'dragover'].forEach(n => campFileDrop.addEventListener(n, e => { e.preventDefault(); campFileDrop.classList.add('dragging'); }));
+      ['dragleave', 'drop'].forEach(n => campFileDrop.addEventListener(n, e => { e.preventDefault(); campFileDrop.classList.remove('dragging'); }));
+      campFileDrop.addEventListener('drop', e => {
+        if (e.dataTransfer.files.length) {
+          campFileInput.files = e.dataTransfer.files;
+          updateCampFileDrop();
+        }
+      });
+    }
+    if (campClearFile) {
+      campClearFile.addEventListener('click', e => {
+        e.stopPropagation();
+        campFileInput.value = '';
+        updateCampFileDrop();
+      });
+    }
+
+    async function previewCampaign() {
+      const file = campFileInput?.files[0];
+      const pairsText = document.getElementById('camp-pairs-text').value.trim();
+      const normalizeArt = document.getElementById('camp-normalize').checked;
+      const useMappings = document.getElementById('camp-use-mappings').checked;
+
+      if (!file && !pairsText) {
+        setStatus('Для перевірки завантажте Excel-файл або вставте список артикулів.', 'error');
+        setMessage('Не вказано товарів для акції.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('camp-preview-btn');
+      await withBusy(btn, 'Перевірка товарів...', async () => {
+        const form = new FormData();
+        if (file) form.append('file', file);
+        if (pairsText) form.append('pairs_text', pairsText);
+        form.append('normalize_articles', normalizeArt ? 'true' : 'false');
+        form.append('use_mappings', useMappings ? 'true' : 'false');
+        for (const [k, v] of Object.entries(credentials())) form.append(k, v);
+
+        try {
+          setStatus('Перевіряємо артикули та варіації в Хорошоп...', 'busy');
+          const resp = await fetch('/api/campaigns/preview', { method: 'POST', body: form });
+          if (resp.status === 401) {
+            window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+            return;
+          }
+          const data = await readResponse(resp);
+          if (!resp.ok) throw new Error(data.detail || data || 'Помилка перевірки.');
+
+          renderCampaignPreview(data);
+          setStatus(`Перевірено: готово до акції ${data.ready_count}, помилок ${data.error_count}.`, data.error_count ? 'error' : 'ok');
+          setMessage(`Перевірка акції: ${data.ready_count} готово, ${data.error_count} помилок.`, data.error_count ? 'error' : 'ok');
+        } catch (err) {
+          setStatus(err.message, 'error');
+          setMessage(err.message, 'error');
+        }
+      });
+    }
+
+    function renderCampaignPreview(data) {
+      const container = document.getElementById('camp-preview-container');
+      const summaryEl = document.getElementById('camp-preview-summary');
+      const tableWrap = document.getElementById('camp-preview-table-wrap');
+      if (!container || !summaryEl || !tableWrap) return;
+
+      container.style.display = 'block';
+      summaryEl.innerHTML = `
+        <span class="camp-stat-pill" style="background:#eef5ff; color:#1e4c7e;">Всього операцій: <b>${data.total_pairs}</b></span>
+        <span class="camp-stat-pill" style="background:#e6f9ed; color:#126639;">Готово: <b>${data.ready_count}</b></span>
+        ${data.error_count ? `<span class="camp-stat-pill" style="background:#feeff0; color:#9c2730;">Помилок: <b>${data.error_count}</b></span>` : ''}
+      `;
+
+      const allItems = [...(data.ready_items || []), ...(data.error_items || [])];
+      if (!allItems.length) {
+        tableWrap.innerHTML = '<p class="empty">Немає товарів для відображення.</p>';
+        return;
+      }
+
+      tableWrap.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th style="min-width:240px;">Основний товар</th>
+              <th style="width:36px; text-align:center;"></th>
+              <th style="min-width:240px;">Подарунок</th>
+              <th style="min-width:180px;">Розкриття варіацій</th>
+              <th>Стан</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${allItems.map(it => {
+              const varCount = (it.target_primary_ids || []).length;
+              const giftVarCount = (it.target_gift_ids || []).length;
+              let varNote = `<span style="font-size:12px; color:#556782;">ID товару: ${esc(it.target_primary_ids?.join(', ') || '—')}</span>`;
+              if (varCount > 1 || giftVarCount > 1) {
+                varNote += `<br><span style="font-size:11px; color:#2e9b69; font-weight:700;">🔄 Розкрито ${varCount} вар. товару ➔ ${giftVarCount} вар. подарунка</span>`;
+              }
+              return `
+                <tr>
+                  <td>${renderProductCell(it.primary_display, it.user_primary, it.primary_info, false)}</td>
+                  <td style="text-align:center;"><span class="arrow-icon">➔</span></td>
+                  <td>${renderProductCell(it.gift_display, it.user_gift, it.gift_info, true)}</td>
+                  <td>${varNote}</td>
+                  <td>
+                    <span class="tag ${it.ready ? 'ready' : 'error'}">${it.ready ? 'Готово' : 'Помилка'}</span>
+                    ${it.message ? `<br><small style="color:#c53848;">${esc(it.message)}</small>` : ''}
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function createCampaign() {
+      const name = document.getElementById('camp-name').value.trim();
+      const startAt = document.getElementById('camp-start').value.trim();
+      const endAt = document.getElementById('camp-end').value.trim();
+      const file = campFileInput?.files[0];
+      const pairsText = document.getElementById('camp-pairs-text').value.trim();
+      const normalizeArt = document.getElementById('camp-normalize').checked;
+      const useMappings = document.getElementById('camp-use-mappings').checked;
+      const activateNow = document.getElementById('camp-activate-now').checked;
+
+      if (!name) {
+        setStatus('Вкажіть назву акції.', 'error');
+        document.getElementById('camp-name').focus();
+        return;
+      }
+      if (!startAt) {
+        setStatus('Вкажіть дату та час початку акції.', 'error');
+        document.getElementById('camp-start').focus();
+        return;
+      }
+      if (!endAt) {
+        setStatus('Вкажіть дату та час завершення акції.', 'error');
+        document.getElementById('camp-end').focus();
+        return;
+      }
+      if (new Date(endAt) <= new Date(startAt)) {
+        setStatus('Дата завершення має бути пізнішою за дату початку.', 'error');
+        return;
+      }
+      if (!file && !pairsText) {
+        setStatus('Завантажте Excel-файл або вставте список артикулів.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('camp-create-btn');
+      await withBusy(btn, 'Збереження акції...', async () => {
+        const form = new FormData();
+        form.append('name', name);
+        form.append('start_at', startAt);
+        form.append('end_at', endAt);
+        if (file) form.append('file', file);
+        if (pairsText) form.append('pairs_text', pairsText);
+        form.append('normalize_articles', normalizeArt ? 'true' : 'false');
+        form.append('use_mappings', useMappings ? 'true' : 'false');
+        form.append('activate_now', activateNow ? 'true' : 'false');
+        for (const [k, v] of Object.entries(credentials())) form.append(k, v);
+
+        try {
+          setStatus('Створюємо тимчасову акцію...', 'busy');
+          const resp = await fetch('/api/campaigns/create', { method: 'POST', body: form });
+          if (resp.status === 401) {
+            window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+            return;
+          }
+          const data = await readResponse(resp);
+          if (!resp.ok) throw new Error(data.detail || data || 'Помилка створення акції.');
+
+          const camp = data.campaign;
+          setStatus(`Акцію «${camp.name}» успішно збережено! Статус: ${camp.status_label || camp.status}.`, 'ok');
+          setMessage(`Акція «${camp.name}» створена (${camp.status_label || camp.status}).`, 'ok');
+
+          document.getElementById('camp-name').value = '';
+          document.getElementById('camp-pairs-text').value = '';
+          if (campClearFile) campClearFile.click();
+          document.getElementById('camp-preview-container').style.display = 'none';
+
+          await loadCampaigns();
+        } catch (err) {
+          setStatus(err.message, 'error');
+          setMessage(err.message, 'error');
+        }
+      });
+    }
+
+    let currentCampaigns = [];
+
+    async function loadCampaigns() {
+      const badgeEl = document.getElementById('tab-campaigns-badge');
+      try {
+        const resp = await fetch('/api/campaigns');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        currentCampaigns = data.campaigns || [];
+
+        const activeCount = currentCampaigns.filter(c => c.status === 'active').length;
+        if (badgeEl) {
+          badgeEl.textContent = activeCount;
+          badgeEl.style.background = activeCount > 0 ? '#2bb368' : '#edf2f9';
+          badgeEl.style.color = activeCount > 0 ? '#fff' : '#344258';
+        }
+
+        renderCampaignsCards();
+      } catch (_) {}
+    }
+
+    function renderCampaignsCards() {
+      const listEl = document.getElementById('campaigns-cards-list');
+      if (!listEl) return;
+      const search = (document.getElementById('camp-search-input')?.value || '').trim().toLowerCase();
+
+      let items = currentCampaigns;
+      if (search) {
+        items = items.filter(c => (c.name || '').toLowerCase().includes(search) || (c.id || '').toLowerCase().includes(search));
+      }
+
+      if (!items.length) {
+        listEl.innerHTML = currentCampaigns.length
+          ? '<p class="empty">За вашим пошуком не знайдено жодної акції.</p>'
+          : '<p class="empty">Поки немає створених тимчасових акцій. Створіть першу форму вище.</p>';
+        return;
+      }
+
+      listEl.innerHTML = items.map(c => {
+        const badgeClass = `camp-badge ${c.status}`;
+        const cardClass = `camp-card is-${c.status}`;
+        const isPending = c.status === 'pending';
+        const isActive = c.status === 'active';
+        const startFmt = formatDateNice(c.start_at);
+        const endFmt = formatDateNice(c.end_at);
+
+        return `
+          <div class="${cardClass}" id="card-${esc(c.id)}">
+            <div class="camp-card-head">
+              <div>
+                <h3 class="camp-card-title">${esc(c.name)}</h3>
+                <div class="camp-card-dates">
+                  <span>🗓️ <b>${startFmt}</b> ➔ <b>${endFmt}</b></span>
+                </div>
+              </div>
+              <div>
+                <span class="${badgeClass}">${esc(c.status_label)} • ${esc(c.countdown)}</span>
+              </div>
+            </div>
+
+            <div class="camp-card-stats">
+              <span class="camp-stat-pill">📦 Товарів: <b>${c.items_count}</b></span>
+              <span class="camp-stat-pill">🎁 Створено зв'язків: <b>${c.applied_count}</b></span>
+              ${c.errors_count ? `<span class="camp-stat-pill" style="background:#fee2e2; color:#991b1b;">⚠️ Помилок: <b>${c.errors_count}</b></span>` : ''}
+              <span style="font-size:12px; color:#8c9bb3; margin-left:auto;">ID: <code>${esc(c.id)}</code></span>
+            </div>
+
+            <div class="camp-actions">
+              <button type="button" class="secondary" onclick="openCampaignDetails('${esc(c.id)}')">👁️ Деталі та журнал</button>
+              ${isPending ? `<button type="button" class="secondary" style="color:#1e6b42; border-color:#86d5a6;" onclick="activateCampaign('${esc(c.id)}')">⚡ Запустити зараз</button>` : ''}
+              ${isActive ? `<button type="button" class="danger" onclick="completeCampaign('${esc(c.id)}')">🛑 Завершити та видалити подарунки</button>` : ''}
+              <a class="link-button secondary" href="/api/campaigns/${encodeURIComponent(c.id)}/export">📥 Excel-звіт</a>
+              <button type="button" class="secondary" style="color:#991b1b; border-color:#fca5a5; margin-left:auto;" onclick="deleteCampaign('${esc(c.id)}')">🗑️ Видалити</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function formatDateNice(isoStr) {
+      if (!isoStr) return '—';
+      try {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return isoStr;
+        return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      } catch (_) { return isoStr; }
+    }
+
+    async function activateCampaign(id) {
+      if (!confirm('Активувати акцію зараз? Подарунки будуть негайно призначені в Хорошоп.')) return;
+      try {
+        setStatus('Активація акції...', 'busy');
+        const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+        const data = await readResponse(resp);
+        if (!resp.ok) throw new Error(data.detail || data || 'Помилка активації.');
+        setStatus('Акцію успішно активовано!', 'ok');
+        setMessage(`Акцію ${id} активовано.`, 'ok');
+        await loadCampaigns();
+      } catch (err) {
+        setStatus(err.message, 'error');
+        setMessage(err.message, 'error');
+      }
+    }
+
+    async function completeCampaign(id) {
+      if (!confirm('Завершити акцію зараз? Усі призначені нею подарунки будуть автоматично видалені з Хорошоп.')) return;
+      try {
+        setStatus('Завершення акції та видалення подарунків...', 'busy');
+        const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}/complete`, { method: 'POST' });
+        const data = await readResponse(resp);
+        if (!resp.ok) throw new Error(data.detail || data || 'Помилка завершення.');
+        setStatus('Акцію завершено, подарунки видалено.', 'ok');
+        setMessage(`Акцію ${id} завершено, подарунки видалено.`, 'ok');
+        await loadCampaigns();
+      } catch (err) {
+        setStatus(err.message, 'error');
+        setMessage(err.message, 'error');
+      }
+    }
+
+    async function deleteCampaign(id) {
+      if (!confirm('Видалити цю акцію з системи? Якщо акція активна, подарунки будуть попередньо видалені.')) return;
+      try {
+        setStatus('Видалення акції...', 'busy');
+        const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const data = await readResponse(resp);
+        if (!resp.ok) throw new Error(data.detail || data || 'Помилка видалення.');
+        setStatus('Акцію успішно видалено.', 'ok');
+        setMessage(`Акцію ${id} видалено.`, 'ok');
+        await loadCampaigns();
+      } catch (err) {
+        setStatus(err.message, 'error');
+        setMessage(err.message, 'error');
+      }
+    }
+
+    let currentModalCampaignId = null;
+
+    async function openCampaignDetails(id) {
+      try {
+        const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}`);
+        if (!resp.ok) {
+          const err = await readResponse(resp);
+          throw new Error(err.detail || err || 'Помилка завантаження деталей акції.');
+        }
+        const data = await resp.json();
+        currentModalCampaignId = id;
+
+        document.getElementById('camp-modal-title').textContent = data.name || 'Акція';
+        document.getElementById('camp-modal-dates').innerHTML = `
+          🗓️ Період: <b>${formatDateNice(data.start_at)}</b> — <b>${formatDateNice(data.end_at)}</b>
+          <span style="margin-left:10px; color:#8c9bb3;">ID: <code>${esc(data.id)}</code></span>
+        `;
+        document.getElementById('camp-modal-badge').innerHTML = `
+          <span class="camp-badge ${esc(data.status)}">${esc(data.status_label)} • ${esc(data.countdown)}</span>
+        `;
+
+        const plans = data.resolved_plans || [];
+        const logs = data.logs || [];
+
+        document.getElementById('camp-modal-items-count').textContent = plans.length;
+        document.getElementById('camp-modal-logs-count').textContent = logs.length;
+
+        // Populate items table
+        const itemsWrap = document.getElementById('camp-modal-items-content');
+        if (!plans.length) {
+          itemsWrap.innerHTML = '<p class="empty">У цій акції немає товарів.</p>';
+        } else {
+          itemsWrap.innerHTML = `
+            <table>
+              <thead>
+                <tr>
+                  <th style="min-width:240px;">Основний товар</th>
+                  <th style="width:36px; text-align:center;"></th>
+                  <th style="min-width:240px;">Подарунок</th>
+                  <th style="min-width:180px;">Цільові варіації</th>
+                  <th>Стан</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${plans.map(p => {
+                  const varCount = (p.target_primary_ids || []).length;
+                  const giftCount = (p.target_gift_ids || []).length;
+                  return `
+                    <tr>
+                      <td>${renderProductCell(p.primary_display, p.user_primary, p.primary_info, false)}</td>
+                      <td style="text-align:center;"><span class="arrow-icon">➔</span></td>
+                      <td>${renderProductCell(p.gift_display, p.user_gift, p.gift_info, true)}</td>
+                      <td>
+                        <span style="font-size:12px; color:#556782;">ID товару: ${esc(p.target_primary_ids?.join(', ') || '—')}</span>
+                        ${varCount > 1 || giftCount > 1 ? `<br><span style="font-size:11px; color:#2e9b69; font-weight:700;">🔄 Розкрито ${varCount} вар. товару ➔ ${giftCount} вар. подарунка</span>` : ''}
+                      </td>
+                      <td><span class="tag ${p.ready ? 'synced' : 'error'}">${p.ready ? 'Готово' : 'Помилка'}</span></td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          `;
+        }
+
+        // Populate logs list
+        const logsWrap = document.getElementById('camp-modal-logs-content');
+        if (!logs.length) {
+          logsWrap.innerHTML = '<p class="empty">Журнал акції порожній.</p>';
+        } else {
+          logsWrap.innerHTML = logs.map(l => {
+            let cls = 'info';
+            if (l.includes('[WARN]')) cls = 'warn';
+            if (l.includes('[ERROR]')) cls = 'error';
+            return `<div class="camp-log-item ${cls}">${esc(l)}</div>`;
+          }).join('');
+        }
+
+        document.getElementById('camp-modal-export-btn').onclick = () => {
+          window.location.href = `/api/campaigns/${encodeURIComponent(id)}/export`;
+        };
+
+        switchCampaignModalTab('items');
+        document.getElementById('campaign-modal').classList.add('visible');
+      } catch (e) {
+        setStatus(e.message, 'error');
+        setMessage(e.message, 'error');
+      }
+    }
+
+    function closeCampaignModal() {
+      const modal = document.getElementById('campaign-modal');
+      if (modal) modal.classList.remove('visible');
+    }
+
+    function switchCampaignModalTab(tab) {
+      const itemsTabBtn = document.getElementById('modal-tab-btn-items');
+      const logsTabBtn = document.getElementById('modal-tab-btn-logs');
+      const itemsPane = document.getElementById('camp-modal-tab-items');
+      const logsPane = document.getElementById('camp-modal-tab-logs');
+
+      if (tab === 'items') {
+        itemsTabBtn?.classList.add('active');
+        logsTabBtn?.classList.remove('active');
+        itemsPane?.classList.add('active');
+        logsPane?.classList.remove('active');
+      } else {
+        itemsTabBtn?.classList.remove('active');
+        logsTabBtn?.classList.add('active');
+        itemsPane?.classList.remove('active');
+        logsPane?.classList.add('active');
+      }
+    }
+
+    document.getElementById('camp-preview-btn')?.addEventListener('click', previewCampaign);
+    document.getElementById('camp-create-btn')?.addEventListener('click', createCampaign);
+    document.getElementById('camp-refresh-list-btn')?.addEventListener('click', () => loadCampaigns());
+    document.getElementById('camp-search-input')?.addEventListener('input', () => renderCampaignsCards());
+
+    // Mapping tab listeners
+    document.getElementById('save-mappings-tab')?.addEventListener('click', () => {
+      const f = document.getElementById('mapping-file-tab')?.files[0];
+      if (!f) {
+        setStatus('Оберіть Excel-файл сопоставлень у вкладці.', 'error');
+        return;
+      }
+      const dt = new DataTransfer();
+      dt.items.add(f);
+      document.getElementById('mapping-file').files = dt.files;
+      saveMappings();
+    });
+    document.getElementById('clear-mappings-tab')?.addEventListener('click', clearMappings);
+
+    initTabs();
     checkAuthStatus();
     refreshMappingsInfo();
     checkImagesStatus();
+    loadCampaigns();
+    setInterval(() => loadCampaigns(), 15000);
   </script>
 </body>
 </html>
