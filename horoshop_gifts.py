@@ -1020,7 +1020,23 @@ class HoroshopClient:
         self._token = str(token)
         return self._token
 
-    def export_catalog(self) -> list[dict[str, Any]]:
+    def export_catalog(self, force_refresh: bool = False) -> list[dict[str, Any]]:
+        try:
+            from exporthub_bridge import ExportHubBridge, ExportHubUnavailableError
+            bridge = ExportHubBridge(client_name="gift_Horoshop", hub_url="http://10.10.100.3:8111", enabled=True)
+            try:
+                prods, _meta = bridge.fetch_catalog(
+                    export_type="light",
+                    max_age_seconds=None if force_refresh else 3600,
+                    force=force_refresh,
+                    fields=["article", "article_for_display", "gifts"],
+                    trigger="manual" if force_refresh else "auto",
+                )
+                return [item for item in prods if isinstance(item, dict)]
+            except ExportHubUnavailableError as exc:
+                bridge.notify_fallback(reason=str(exc), export_type="light")
+        except ImportError:
+            pass
         offset = 0
         products: list[dict[str, Any]] = []
         while True:
