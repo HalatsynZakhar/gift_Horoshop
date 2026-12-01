@@ -139,9 +139,65 @@ def header_key(value: Any) -> str:
     return " ".join(normalize(value).casefold().split())
 
 
+_COLOR_WORDS = frozenset((
+    "black white blue green yellow red pink grey gray magenta orange purple violet silver gold brown "
+    "beige cyan turquoise чорний білий синій зелений жовтий червоний рожевий сірий бежевий "
+    "блакитний помаранчевий фіолетовий коричневий черный белый синий зеленый желтый "
+    "красный розовый серый бежевый голубой оранжевый фиолетовый коричневый"
+).split())
+
+
+def _legacy_family(article: str, targets: tuple[str, ...]):
+    def code(value):
+        return re.sub(r"[\s_-]+", "-", value.strip().casefold())
+
+    def color(value):
+        words = code(value).split("-")
+        return any(w in _COLOR_WORDS for w in words) and all(
+            w in _COLOR_WORDS or w in {"dark", "light", "met", "metallic", "matt"} for w in words)
+
+    key = code(article)
+    if color(article):
+        return ()
+    codes = {code(value) for value in targets}
+    detached_color = any(color(v) for v in targets)
+    qualified_color = any(v.rsplit("-", 1)[-1] in _COLOR_WORDS for v in codes)
+    family_roots = {p for p in codes if sum(v.startswith(p + "-") for v in codes) >= 2}
+    if not detached_color and not qualified_color and not family_roots:
+        return None
+    parents = [p for p in codes if key.startswith(p + "-") and p != key]
+    if parents:
+        parent = max(parents, key=len)
+        # Some catalogues repeat the model before the colour, e.g. S107H-S107H-Red.
+        def variant(value):
+            text = code(value)
+            while text.startswith(parent + "-" + parent + "-"):
+                text = text[len(parent) + 1:]
+            return text
+        return tuple(dict.fromkeys([article, *(v for v in targets if variant(v) == variant(article) and v.casefold() != article.casefold())]))
+    children = [v for v in targets if code(v).startswith(key + "-")]
+    if children and (detached_color or any(p != key and not p.startswith(key + "-") for p in family_roots)):
+        return tuple(dict.fromkeys([article, *children]))
+    if detached_color:
+        # Detached colours in old files joined unrelated models. Only an exact
+        # catalogue code remains actionable until explicit links are supplied.
+        return (article,)
+    return None
+
+
 @dataclass(frozen=True)
 class ArticleMappings:
     entries: dict[str, tuple[str, ...]]
+
+    def __post_init__(self):
+        folded = {}
+        normalized = {}
+        for source, targets in self.entries.items():
+            folded.setdefault(source.casefold(), []).append(targets)
+            key = normalize_article_code(source).casefold()
+            normalized.setdefault((key, leading_zeros_count(key)), []).append(targets)
+        object.__setattr__(self, "_folded", folded)
+        object.__setattr__(self, "_normalized", normalized)
 
     @classmethod
     def empty(cls) -> "ArticleMappings":
@@ -164,23 +220,41 @@ class ArticleMappings:
         exact = self.entries.get(article)
         if exact:
             return exact
-        folded = article.casefold()
-        folded_matches = [targets for source, targets in self.entries.items() if source.casefold() == folded]
-        if len(folded_matches) == 1:
-            return folded_matches[0]
+        case_matches = self._folded.get(article.casefold(), ())
+        if len(case_matches) == 1:
+            return case_matches[0]
         if use_normalized:
-            norm_article = normalize_article_code(article)
-            zeros = leading_zeros_count(norm_article)
-            normalized = norm_article.casefold()
-            normalized_matches = [
-                targets
-                for source, targets in self.entries.items()
-                if normalize_article_code(source).casefold() == normalized
-                and leading_zeros_count(normalize_article_code(source)) == zeros
-            ]
-            if len(normalized_matches) == 1:
-                return normalized_matches[0]
+            key = normalize_article_code(article).casefold()
+            matches = self._normalized.get((key, leading_zeros_count(key)), ())
+            if len(matches) == 1:
+                return matches[0]
         return (article,)
+
+    def rule_targets(self, article: str, use_normalized: bool = True) -> tuple[str, ...]:
+        """Use direct rule members. A reverse edge to a broader parent is not a sibling."""
+        if re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", article, re.IGNORECASE):
+            return (article,)
+        targets = self.targets_for(article, use_normalized)
+        members = {value.casefold() for value in targets} | {article.casefold()}
+        # Legacy Excel exports flattened entire connected components into one row.
+        # Narrow those components only when their codes give a verifiable family.
+        if len(members) > 2:
+            peers = [t for t in targets if t.casefold() != article.casefold()]
+            dense = any({v.casefold() for v in self.targets_for(t, False)} == members for t in peers)
+            if dense:
+                narrowed = _legacy_family(article, targets)
+                if narrowed is not None:
+                    return narrowed
+        result = [article]
+        for target in targets:
+            if target.casefold() == article.casefold():
+                continue
+            adjacent = {value.casefold() for value in self.targets_for(target, False)}
+            if members < adjacent:
+                continue
+            result.append(target)
+        return tuple(result)
+
 
 
 def mapping_column_indexes(headers: tuple[Any, ...]) -> tuple[int, ...]:
@@ -203,6 +277,27 @@ def parse_article_mappings(data: bytes) -> ArticleMappings:
             first_row = next(iterator)
         except StopIteration as error:
             raise ValueError("Файл сопоставлень порожній.") from error
+        color_columns = {i for i, label in enumerate(first_row)
+                         if header_key(label) in {"колір", "цвет", "color", "colour"}}
+        if header_key(first_row[0]) == "ключ правила":
+            directed = {}
+            for number, row in enumerate(iterator, 2):
+                if not any(value is not None for value in row):
+                    continue
+                source = normalize(row[0])
+                targets = [normalize(value) for value in row[1:] if normalize(value)]
+                if not source or not targets:
+                    raise ValueError(f"Рядок {number}: вкажіть ключ правила та відповідності")
+                codes = [source, *targets]
+                zeros = {}
+                for code in codes:
+                    stripped = code.lstrip("0").casefold()
+                    if stripped in zeros and zeros[stripped] != code.casefold():
+                        raise ValueError(f"Рядок {number}: різні початкові нулі")
+                    zeros[stripped] = code.casefold()
+                directed.setdefault(source, []).extend(targets)
+            return ArticleMappings({key: tuple(dict.fromkeys(values)) for key, values in directed.items()})
+
         has_header = is_mapping_header(first_row)
         if has_header:
             column_indexes = mapping_column_indexes(first_row)
@@ -224,6 +319,15 @@ def parse_article_mappings(data: bytes) -> ArticleMappings:
                 ]
             else:
                 raw_articles = [normalize(value) for value in row if normalize(value)]
+            if has_header and color_columns:
+                codes = [normalize(row[i]) for i in column_indexes if i < len(row) and i not in color_columns and normalize(row[i])]
+                if not codes:
+                    continue
+                parent_column = next((i for i in column_indexes if "куп" in header_key(first_row[i])
+                                      or header_key(first_row[i]) in {"артикул", "артикул 1с"}), None)
+                base = normalize(row[parent_column]) if parent_column is not None and parent_column < len(row) else codes[0]
+                raw_articles = codes + [f"{base}_{normalize(row[i])}" for i in sorted(color_columns)
+                                        if base and i < len(row) and normalize(row[i])]
             unique_articles: list[str] = list(dict.fromkeys(raw_articles))
             if len(unique_articles) < 2:
                 continue
@@ -506,19 +610,16 @@ def build_mappings_excel(mappings: ArticleMappings) -> bytes:
     sheet = workbook.active
     sheet.title = "Таблиця сопоставлень"
 
-    clusters = extract_clusters(mappings)
-    max_cols = max((len(item) for item in clusters), default=2)
-    max_cols = max(max_cols, 2)
-
-    headers = [f"Артикул {index}" for index in range(1, max_cols + 1)]
+    rules = sorted(mappings.entries.items())
+    max_cols = max((1 + len(targets) for _, targets in rules), default=2)
+    headers = ["Ключ правила", *(f"Відповідність {i}" for i in range(1, max_cols))]
     sheet.append(headers)
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = f"A1:{sheet.cell(row=1, column=len(headers)).coordinate}"
     _style_header(sheet)
 
-    for row_index, cluster in enumerate(clusters, start=2):
-        row_values = list(cluster) + [""] * (max_cols - len(cluster))
-        sheet.append(row_values)
+    for row_index, (source, targets) in enumerate(rules, start=2):
+        sheet.append([source, *targets])
         for column_index in range(1, max_cols + 1):
             sheet.cell(row=row_index, column=column_index).number_format = "@"
 
@@ -801,7 +902,7 @@ def _resolve_targets(
     normalize_articles: bool,
     mappings: ArticleMappings,
 ) -> tuple[list[CatalogProduct], str, bool]:
-    targets = mappings.targets_for(raw_value, normalize_articles)
+    targets = mappings.rule_targets(raw_value, normalize_articles)
     mapped = len(targets) > 1 or (len(targets) == 1 and targets[0] != raw_value)
     products: dict[str, CatalogProduct] = {}
     errors: list[str] = []

@@ -43,6 +43,25 @@ class HoroshopGiftsTests(unittest.TestCase):
         workbook.close()
         return output.getvalue()
 
+    def test_legacy_excel_cluster_with_repeated_model_and_detached_colours(self):
+        members = ("M42", "M42 Red", "M42-M42-Red", "M42 Blue", "M42-M42-Blue", "red", "OTHER")
+        rules = ArticleMappings({key: members for key in members})
+        self.assertEqual(set(rules.rule_targets("M42")), set(members[:5]))
+        self.assertEqual(rules.rule_targets("M42 Red"), ("M42 Red", "M42-M42-Red"))
+        self.assertEqual(rules.rule_targets("red"), ())
+        self.assertEqual(rules.rule_targets("OTHER"), ("OTHER",))
+
+    def test_group_rules_preserve_variant_scope_across_excel(self):
+        rules = ArticleMappings({
+            "MODEL42": ("MODEL42", "BLUE42", "GREEN42"),
+            "BLUE42": ("BLUE42", "MODEL42"),
+            "GREEN42": ("GREEN42", "MODEL42"),
+        })
+        restored = parse_article_mappings(build_mappings_excel(rules))
+        self.assertEqual(restored.entries, rules.entries)
+        self.assertEqual(restored.rule_targets("model42"), ("model42", "BLUE42", "GREEN42"))
+        self.assertEqual(restored.rule_targets("BLUE42"), ("BLUE42",))
+
     def test_template_has_two_input_columns_and_guide(self) -> None:
         workbook = load_workbook(io.BytesIO(build_excel_template()), read_only=True)
         self.assertEqual(workbook.sheetnames, ["Подарунки", "Інструкція"])
