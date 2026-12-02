@@ -329,15 +329,13 @@ class CampaignScheduler:
             if campaign.status not in {"pending", "error"}:
                 return False, f"Кампанія має статус '{campaign.status}', активація неможлива."
 
-            settings = self.get_settings()
-            credentials = Credentials(login=settings.login, password=settings.password)
-            mappings = self.stored_mappings() if campaign.use_mappings else ArticleMappings.empty()
-
             campaign.add_log("Початок активації: експорт каталогу Хорошоп...", "info")
+            self.storage.save(campaign)
             try:
+                settings = self.get_settings()
+                credentials = Credentials(login=settings.login, password=settings.password)
                 client = HoroshopClient(settings, credentials)
-                raw_catalog = client.export_catalog()
-                catalog = CatalogIndex.from_raw(raw_catalog)
+                catalog = CatalogIndex.from_raw(client.export_catalog(force_refresh=True))
             except Exception as exc:
                 err_msg = f"Помилка експорту каталогу Хорошоп: {exc}"
                 campaign.status = "error"
@@ -347,14 +345,26 @@ class CampaignScheduler:
                 return False, err_msg
 
             # Prepare plan
-            plans = calculate_campaign_plan(
-                campaign.raw_rows,
-                catalog,
-                normalize_articles=campaign.normalize_articles,
-                mappings=mappings,
-            )
+            try:
+                mappings = self.stored_mappings() if campaign.use_mappings else ArticleMappings.empty()
+                plans = calculate_campaign_plan(
+                    campaign.raw_rows,
+                    catalog,
+                    normalize_articles=campaign.normalize_articles,
+                    mappings=mappings,
+                )
+            except Exception as exc:
+                err_msg = f"Помилка підготовки зв'язків акції: {exc}"
+                campaign.status = "error"
+                campaign.error_message = err_msg
+                campaign.add_log(err_msg, "error")
+                self.storage.save(campaign)
+                return False, err_msg
 
             ready_plans = [p for p in plans if p.ready]
+            for item in plans:
+                if not item.ready:
+                    campaign.add_log(f"{item.user_primary} → {item.user_gift}: {item.error}", "warning")
             if not ready_plans:
                 err_msg = "Жоден товар із списку акції не знайдено в каталозі Хорошоп."
                 campaign.status = "error"
@@ -386,41 +396,50 @@ class CampaignScheduler:
 
             # Send import to Horoshop
             campaign.add_log(f"Надсилання {len(payload)} оновлених товарів у Хорошоп...", "info")
+            self.storage.save(campaign)
+            api_results: dict[str, tuple[bool, str]] = {}
             try:
-                api_results: dict[str, tuple[bool, str]] = {}
                 for start in range(0, len(payload), settings.batch_size):
                     batch = payload[start : start + settings.batch_size]
                     api_results.update(import_results(client.import_products(batch)))
-
-                success_count = sum(1 for success, _ in api_results.values() if success)
-                fail_count = len(api_results) - success_count
-
-                if success_count == 0 and fail_count > 0:
-                    err_msg = "Хорошоп відхилив усі оновлення товарів."
-                    campaign.status = "error"
-                    campaign.error_message = err_msg
-                    campaign.add_log(err_msg, "error")
-                    self.storage.save(campaign)
-                    return False, err_msg
-
-                campaign.status = "active"
-                campaign.applied_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                campaign.applied_items = applied_pairs
-                campaign.error_message = None
-                succ_msg = f"Успішно активовано: оновлено {success_count} товарів на сайті."
-                if fail_count > 0:
-                    succ_msg += f" (помилок у {fail_count} товарів)"
-                campaign.add_log(succ_msg, "success")
-                self.storage.save(campaign)
-                logger.info("Campaign '%s' activated successfully (%d products updated).", campaign.name, success_count)
-                return True, succ_msg
             except Exception as exc:
-                err_msg = f"Помилка імпорту в Хорошоп API: {exc}"
+                campaign.add_log(f"Помилка імпорту в Хорошоп API: {exc}", "error")
+
+            confirmed_articles = set()
+            for item in payload:
+                article = item["article"]
+                success, message = api_results.get(article, (False, "API не повернуло результат."))
+                if success:
+                    confirmed_articles.add(article)
+                else:
+                    campaign.add_log(f"{article}: {message or 'Хорошоп відхилив оновлення.'}", "warning")
+
+            if not confirmed_articles:
+                err_msg = "Хорошоп не підтвердив оновлення жодного товару. Перегляньте журнал акції."
                 campaign.status = "error"
                 campaign.error_message = err_msg
                 campaign.add_log(err_msg, "error")
                 self.storage.save(campaign)
                 return False, err_msg
+
+            campaign.status = "active"
+            campaign.applied_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            campaign.applied_items = [pair for pair in applied_pairs if pair["primary_article"] in confirmed_articles]
+            fail_count = len(payload) - len(confirmed_articles)
+            invalid_count = len(plans) - len(ready_plans)
+            warnings = []
+            if fail_count:
+                warnings.append(f"Хорошоп не підтвердив оновлення для {fail_count} товарів.")
+            if invalid_count:
+                warnings.append(f"Зв'язків з помилками перевірки: {invalid_count}.")
+            campaign.error_message = " ".join(warnings) or None
+            summary = f"Акцію застосовано: товарів — {len(confirmed_articles)}, зв'язків — {len(campaign.applied_items)}."
+            if campaign.error_message:
+                summary = f"{summary} {campaign.error_message}"
+            campaign.add_log(summary, "warning" if warnings else "success")
+            self.storage.save(campaign)
+            logger.info("Campaign '%s': %s", campaign.name, summary)
+            return True, summary
 
     def complete_campaign(self, campaign_id: str) -> tuple[bool, str]:
         """Automatically or manually removes gifts added by this campaign from Horoshop."""
@@ -437,7 +456,7 @@ class CampaignScheduler:
             campaign.add_log("Початок автовидалення подарунків: експорт каталогу Хорошоп...", "info")
             try:
                 client = HoroshopClient(settings, credentials)
-                raw_catalog = client.export_catalog()
+                raw_catalog = client.export_catalog(force_refresh=True)
                 catalog = CatalogIndex.from_raw(raw_catalog)
             except Exception as exc:
                 err_msg = f"Помилка експорту каталогу для видалення: {exc}"
@@ -641,7 +660,10 @@ def build_campaign_excel(campaign: ScheduledCampaign) -> bytes:
     log_sheet.column_dimensions["B"].width = 14
     log_sheet.column_dimensions["C"].width = 70
 
-    for r_idx, entry in enumerate(reversed(campaign.logs), start=2):
+    for entry in reversed(campaign.logs):
+        if isinstance(entry, str):
+            log_sheet.append(["", "", entry])
+            continue
         log_sheet.append([
             entry.get("timestamp", ""),
             entry.get("level", "info").upper(),

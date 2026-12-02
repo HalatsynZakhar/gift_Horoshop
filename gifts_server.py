@@ -269,9 +269,9 @@ def with_report_excel(
     return result
 
 
-def catalog_for(credentials: Credentials) -> tuple[CatalogIndex, HoroshopClient]:
+def catalog_for(credentials: Credentials, *, force_refresh: bool = False) -> tuple[CatalogIndex, HoroshopClient]:
     client = HoroshopClient(get_settings(), credentials)
-    return CatalogIndex.from_raw(client.export_catalog()), client
+    return CatalogIndex.from_raw(client.export_catalog(force_refresh=force_refresh)), client
 
 
 def preview_rows(
@@ -376,8 +376,8 @@ def execute_rows(
     return result
 
 
-def list_associations(credentials: Credentials) -> dict[str, Any]:
-    catalog, _ = catalog_for(credentials)
+def list_associations(credentials: Credentials, *, force_refresh: bool = False) -> dict[str, Any]:
+    catalog, _ = catalog_for(credentials, force_refresh=force_refresh)
     associations = catalog.associations()
     return {
         "items": [
@@ -639,7 +639,9 @@ async def restart_service() -> dict[str, str]:
 async def gifts_list(request: Request) -> dict[str, Any]:
     try:
         data = await request.json()
-        return await asyncio.to_thread(list_associations, credentials_from_json(data))
+        return await asyncio.to_thread(
+            list_associations, credentials_from_json(data), force_refresh=parse_bool(data.get("force_refresh")),
+        )
     except (HoroshopGiftsError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -815,6 +817,30 @@ def get_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
     data["applied_items"] = enriched_applied
 
     return data
+
+
+@app.post("/api/campaigns/{campaign_id}/verify")
+def verify_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
+    campaign = campaign_storage.get(campaign_id)
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Акцію не знайдено.")
+    if campaign.status != "active" or not campaign.applied_items:
+        raise HTTPException(status_code=409, detail="Немає застосованих зв'язків активної акції для звірки.")
+    try:
+        catalog, _ = catalog_for(credentials_from_json({}), force_refresh=True)
+    except HoroshopGiftsError as exc:
+        raise HTTPException(status_code=502, detail=f"Не вдалося звірити подарунки з Хорошоп: {exc}") from exc
+
+    current_pairs = {(item.primary_article, item.gift_article.casefold()) for item in catalog.associations()}
+    items = [
+        {
+            "primary_article": item["primary_article"],
+            "gift_article": item["gift_article"],
+            "present": (item["primary_article"], item["gift_article"].casefold()) in current_pairs,
+        }
+        for item in campaign.applied_items
+    ]
+    return {"items": items, "present_count": sum(item["present"] for item in items)}
 
 
 @app.post("/api/campaigns/preview")
@@ -997,12 +1023,13 @@ async def create_campaign_endpoint(request: Request) -> dict[str, Any]:
         resolved_plans=[serialise_plan(p) for p in plans],
     )
     campaign.add_log(f"Акцію створено ({len(ready_plans)} валідних зв'язків з урахуванням варіацій).", "info")
-    campaign_storage.save(campaign)
-
     now = datetime.datetime.now()
-    if activate_now or (start_dt <= now < end_dt):
+    start_immediately = activate_now or (start_dt <= now < end_dt)
+    if start_immediately:
         campaign.add_log("Час початку настав або обрано негайний старт: запуск активації...", "info")
-        ok, msg = await asyncio.to_thread(campaign_scheduler.activate_campaign, campaign_id)
+    campaign_storage.save(campaign)
+    if start_immediately:
+        await asyncio.to_thread(campaign_scheduler.activate_campaign, campaign_id)
         campaign = campaign_storage.get(campaign_id) or campaign
 
     return {"success": True, "campaign": campaign.to_dict()}

@@ -2,6 +2,8 @@ import datetime
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from campaign_manager import (
     CampaignScheduler,
@@ -14,7 +16,7 @@ from campaign_manager import (
     format_iso_dt,
     parse_datetime,
 )
-from horoshop_gifts import ArticleMappings, CatalogIndex, CatalogProduct, Settings
+from horoshop_gifts import ArticleMappings, CatalogIndex, CatalogProduct, Credentials, Settings
 
 
 class CampaignManagerTests(unittest.TestCase):
@@ -124,6 +126,64 @@ class CampaignManagerTests(unittest.TestCase):
         excel_bytes = build_campaign_excel(camp)
         self.assertGreater(len(excel_bytes), 1000)
         self.assertTrue(excel_bytes.startswith(b"PK"))  # Valid ZIP / XLSX signature
+
+    def test_activation_records_only_confirmed_pairs(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            campaign = ScheduledCampaign(
+                id="activation", name="Activation", start_at="2026-11-20 00:00", end_at="2026-11-25 00:00",
+                raw_rows=[{"primary": article, "gift": "G1"} for article in ("P1", "P2", "P3")],
+            )
+            storage.save(campaign)
+            scheduler = CampaignScheduler(
+                storage, lambda: SimpleNamespace(login="test", password="test", batch_size=50), ArticleMappings.empty,
+            )
+            client = client_factory.return_value
+            client.export_catalog.return_value = [{"article": article} for article in ("P1", "P2", "P3", "G1")]
+            client.import_products.return_value = {"status": "OK", "response": {"log": []}}
+
+            self.assertFalse(scheduler.activate_campaign(campaign.id)[0])
+            failed = storage.get(campaign.id)
+            self.assertEqual(failed.status, "error")
+            self.assertEqual(failed.applied_items, [])
+            self.assertEqual(failed.logs[0]["level"], "error")
+
+            client.import_products.return_value["response"]["log"] = [
+                {"article": "P1", "info": [{"code": 0}]},
+                {"article": "P2", "info": [{"code": 1, "message": "Rejected"}]},
+            ]
+            ok, message = scheduler.activate_campaign(campaign.id)
+            self.assertTrue(ok)
+            applied = storage.get(campaign.id)
+            self.assertEqual(applied.status, "active")
+            self.assertEqual([(p["primary_article"], p["gift_article"]) for p in applied.applied_items], [("P1", "G1")])
+            self.assertIn("2 товарів", message)
+            self.assertEqual(applied.logs[0]["level"], "warning")
+            self.assertIn("P2: Rejected", [entry["message"] for entry in applied.logs])
+            client.export_catalog.assert_called_with(force_refresh=True)
+
+    def test_verification_reads_fresh_catalog_without_changing_campaign(self):
+        import gifts_server
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            campaign = ScheduledCampaign(
+                id="existing", name="Existing", start_at="2026-11-20 00:00", end_at="2026-11-25 00:00", status="active",
+                applied_items=[{"primary_article": "P1", "gift_article": gift} for gift in ("001", "1")],
+            )
+            storage.save(campaign)
+            catalog = CatalogIndex([CatalogProduct("P1", "SITE-P1", ("001",))])
+            credentials = Credentials(login="test", password="test")
+            with (
+                patch.object(gifts_server, "campaign_storage", storage),
+                patch.object(gifts_server, "credentials_from_json", return_value=credentials),
+                patch.object(gifts_server, "catalog_for", return_value=(catalog, None)) as catalog_for,
+            ):
+                result = gifts_server.verify_campaign_endpoint(campaign.id)
+                catalog_for.assert_called_once_with(credentials, force_refresh=True)
+            self.assertEqual(result["present_count"], 1)
+            self.assertEqual([item["present"] for item in result["items"]], [True, False])
+            self.assertEqual(storage.get(campaign.id).to_dict(), campaign.to_dict())
 
     def test_campaign_api_flow(self):
         import asyncio

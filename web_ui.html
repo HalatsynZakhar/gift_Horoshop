@@ -75,6 +75,7 @@
     .operation-status.ok { border-color: #2e9b69; background: #e7f7ee; color: #175e3e; }
     .operation-status.error { border-color: #c53848; background: #fff0f2; color: #892634; }
     .operation-status.busy { border-color: #e88944; background: #fff4eb; color: #7d421d; }
+    .operation-status.warn { border-color: #d19a37; background: #fff8e6; color: #7a5212; }
     .operation-status[hidden] { display: none; }
 
     .workspace { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .65fr); gap: 28px; align-items: start; }
@@ -107,6 +108,7 @@
     .log-entry.ok { border-color: #2e9b69; background: #e8f7ef; color: #1a633f; }
     .log-entry.error { border-color: #c53848; background: #fff0f2; color: #8e2937; }
     .log-entry.busy { border-color: #e88944; background: #fff4eb; color: #7e431e; }
+    .log-entry.warn { border-color: #d19a37; background: #fff8e6; color: #7a5212; }
 
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes pulse { 50% { opacity: .45; } }
@@ -676,6 +678,10 @@
     .camp-log-item.info {
       border-left: 4px solid #2d67b2;
     }
+    .camp-log-item.success {
+      border-left: 4px solid #2e9b69;
+      background: #e7f7ee;
+    }
     .camp-log-item.warn {
       border-left: 4px solid #f59e0b;
       background: #fffdf5;
@@ -1013,6 +1019,7 @@
         <button type="button" class="modal-tab-btn" id="modal-tab-btn-logs" onclick="switchCampaignModalTab('logs')">📋 Журнал виконання (<span id="camp-modal-logs-count">0</span>)</button>
       </div>
       <div class="lightbox-body" style="padding: 0; min-height: 350px; max-height: 520px; overflow-y: auto; display: block; background: #fff;">
+        <div id="camp-modal-sync-status" class="operation-status" style="margin:16px 18px 0;" hidden aria-live="polite"></div>
         <div id="camp-modal-tab-items" class="modal-tab-pane active" style="padding: 16px 18px;">
           <div id="camp-modal-items-content" class="table-wrap"></div>
         </div>
@@ -1021,6 +1028,7 @@
         </div>
       </div>
       <div class="lightbox-footer">
+        <button type="button" class="secondary" id="camp-modal-verify-btn" hidden>🔄 Звірити з Хорошоп</button>
         <button type="button" class="secondary" id="camp-modal-export-btn">📥 Завантажити Excel-звіт</button>
         <button type="button" class="secondary" onclick="closeCampaignModal()">Закрити</button>
       </div>
@@ -1412,12 +1420,12 @@
       if (!validateCredentials()) return;
       await withBusy(button, 'Оновлення...', async () => {
         try {
-          if (!quiet) setMessage('Отримання поточних подарунків...', 'busy');
           setStatus('Завантажуємо поточні подарунки з Хорошоп.', 'busy');
-          const data = await jsonApi('/api/gifts/list', credentials());
+          const data = await jsonApi('/api/gifts/list', { ...credentials(), force_refresh: !quiet });
           renderState(data);
-          setStatus(`Список оновлено. Зв'язків: ${data.count}.`, 'ok');
-          if (!quiet) setMessage(`Завантажено зв'язків: ${data.count}.`, 'ok');
+          const message = `Поточні подарунки завантажено. Зв'язків: ${data.count}.`;
+          setStatus(message, 'ok');
+          if (!quiet) setMessage(message, 'ok');
         } catch (error) {
           setStatus(error.message, 'error');
           setMessage(error.message, 'error');
@@ -2033,8 +2041,13 @@
           if (!resp.ok) throw new Error(data.detail || data || 'Помилка створення акції.');
 
           const camp = data.campaign;
-          setStatus(`Акцію «${camp.name}» успішно збережено! Статус: ${camp.status_label || camp.status}.`, 'ok');
-          setMessage(`Акція «${camp.name}» створена (${camp.status_label || camp.status}).`, 'ok');
+          if (camp.status === 'pending') {
+            const message = `Акцію «${camp.name}» заплановано.`;
+            setStatus(message, 'ok');
+            setMessage(message, 'ok');
+          } else {
+            showCampaignActivationResult(camp);
+          }
 
           document.getElementById('camp-name').value = '';
           document.getElementById('camp-pairs-text').value = '';
@@ -2042,6 +2055,7 @@
           document.getElementById('camp-preview-container').style.display = 'none';
 
           await loadCampaigns();
+          if (camp.status !== 'pending') await openCampaignDetails(camp.id);
         } catch (err) {
           setStatus(err.message, 'error');
           setMessage(err.message, 'error');
@@ -2050,6 +2064,7 @@
     }
 
     let currentCampaigns = [];
+    const activatingCampaigns = new Set();
 
     async function loadCampaigns() {
       const badgeEl = document.getElementById('tab-campaigns-badge');
@@ -2090,7 +2105,8 @@
       listEl.innerHTML = items.map(c => {
         const badgeClass = `camp-badge ${c.status}`;
         const cardClass = `camp-card is-${c.status}`;
-        const isPending = c.status === 'pending';
+        const canActivate = c.status === 'pending' || (c.status === 'error' && !c.applied_at);
+        const isActivating = activatingCampaigns.has(c.id);
         const isActive = c.status === 'active';
         const startFmt = formatDateNice(c.start_at);
         const endFmt = formatDateNice(c.end_at);
@@ -2105,20 +2121,20 @@
                 </div>
               </div>
               <div>
-                <span class="${badgeClass}">${esc(c.status_label)} • ${esc(c.countdown)}</span>
+                <span class="${badgeClass}" title="${esc(c.countdown?.detail)}">${esc(c.countdown?.badge || c.status)}</span>
               </div>
             </div>
 
             <div class="camp-card-stats">
-              <span class="camp-stat-pill">📦 Товарів: <b>${c.items_count}</b></span>
-              <span class="camp-stat-pill">🎁 Створено зв'язків: <b>${c.applied_count}</b></span>
-              ${c.errors_count ? `<span class="camp-stat-pill" style="background:#fee2e2; color:#991b1b;">⚠️ Помилок: <b>${c.errors_count}</b></span>` : ''}
+              <span class="camp-stat-pill">🎁 Застосовано зв'язків: <b>${c.applied_count}</b></span>
+              ${c.applied_at ? `<span class="camp-stat-pill">Активовано ${esc(c.applied_at)}</span>` : `<span class="camp-stat-pill">Зв'язків у плані: <b>${c.items_count}</b></span>`}
               <span style="font-size:12px; color:#8c9bb3; margin-left:auto;">ID: <code>${esc(c.id)}</code></span>
             </div>
+            ${c.error_message ? `<p class="hint">${esc(c.error_message)}</p>` : ''}
 
             <div class="camp-actions">
               <button type="button" class="secondary" onclick="openCampaignDetails('${esc(c.id)}')">👁️ Деталі та журнал</button>
-              ${isPending ? `<button type="button" class="secondary" style="color:#1e6b42; border-color:#86d5a6;" onclick="activateCampaign('${esc(c.id)}')">⚡ Запустити зараз</button>` : ''}
+              ${canActivate ? `<button type="button" class="secondary" style="color:#1e6b42; border-color:#86d5a6;" onclick="activateCampaign('${esc(c.id)}', this)" ${isActivating ? 'disabled' : ''}>${isActivating ? 'Активація...' : '⚡ Запустити зараз'}</button>` : ''}
               ${isActive ? `<button type="button" class="danger" onclick="completeCampaign('${esc(c.id)}')">🛑 Завершити та видалити подарунки</button>` : ''}
               <a class="link-button secondary" href="/api/campaigns/${encodeURIComponent(c.id)}/export">📥 Excel-звіт</a>
               <button type="button" class="secondary" style="color:#991b1b; border-color:#fca5a5; margin-left:auto;" onclick="deleteCampaign('${esc(c.id)}')">🗑️ Видалити</button>
@@ -2131,26 +2147,40 @@
     function formatDateNice(isoStr) {
       if (!isoStr) return '—';
       try {
-        const d = new Date(isoStr);
+        const d = new Date(isoStr.replace(' ', 'T'));
         if (isNaN(d.getTime())) return isoStr;
         return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
       } catch (_) { return isoStr; }
     }
 
-    async function activateCampaign(id) {
+    function showCampaignActivationResult(campaign, message = campaign.logs?.[0]?.message) {
+      const kind = campaign.status === 'error' ? 'error' : campaign.error_message ? 'warn' : 'ok';
+      const summary = message || campaign.error_message || `Застосовано зв'язків: ${campaign.applied_items.length}.`;
+      const text = `Акція «${campaign.name}». ${summary}`;
+      setStatus(text, kind);
+      setMessage(text, kind);
+    }
+
+    async function activateCampaign(id, button) {
+      if (activatingCampaigns.has(id)) return;
       if (!confirm('Активувати акцію зараз? Подарунки будуть негайно призначені в Хорошоп.')) return;
-      try {
-        setStatus('Активація акції...', 'busy');
-        const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}/activate`, { method: 'POST' });
-        const data = await readResponse(resp);
-        if (!resp.ok) throw new Error(data.detail || data || 'Помилка активації.');
-        setStatus('Акцію успішно активовано!', 'ok');
-        setMessage(`Акцію ${id} активовано.`, 'ok');
+      activatingCampaigns.add(id);
+      await withBusy(button, 'Активація...', async () => {
+        try {
+          setStatus('Активація акції...', 'busy');
+          const resp = await fetch(`/api/campaigns/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+          const data = await readResponse(resp);
+          if (!resp.ok) throw new Error(data.detail || data || 'Помилка активації.');
+          showCampaignActivationResult(data.campaign, data.message);
+        } catch (err) {
+          setStatus(err.message, 'error');
+          setMessage(err.message, 'error');
+        } finally {
+          activatingCampaigns.delete(id);
+        }
         await loadCampaigns();
-      } catch (err) {
-        setStatus(err.message, 'error');
-        setMessage(err.message, 'error');
-      }
+        await openCampaignDetails(id);
+      });
     }
 
     async function completeCampaign(id) {
@@ -2185,7 +2215,94 @@
       }
     }
 
-    let currentModalCampaignId = null;
+    let currentModalCampaign = null;
+
+    function renderCampaignItems(campaign, verification = []) {
+      const applied = campaign.applied_items || [];
+      const items = applied.length ? applied : campaign.resolved_plans || [];
+      const itemsWrap = document.getElementById('camp-modal-items-content');
+      document.getElementById('camp-modal-items-count').textContent = items.length;
+      if (!items.length) {
+        itemsWrap.innerHTML = '<p class="empty">У цій акції немає товарів.</p>';
+        return;
+      }
+
+      const pairKey = item => JSON.stringify([item.primary_article, item.gift_article]);
+      const checked = new Map(verification.map(item => [pairKey(item), item.present]));
+      itemsWrap.innerHTML = `
+        <table>
+          <thead><tr><th>Основний товар</th><th>Подарунок</th><th>Стан зв'язку</th></tr></thead>
+          <tbody>
+            ${items.map(item => {
+              const present = checked.get(pairKey(item));
+              let kind = item.status || 'ready';
+              let label = statusText(kind);
+              if (applied.length) {
+                kind = present === false ? 'error' : 'synced';
+                if (present === true) label = 'Є в Хорошоп';
+                else if (present === false) label = 'Немає в Хорошоп';
+                else label = campaign.status === 'active' ? 'Застосовано' : 'Було застосовано';
+              }
+              const productCell = (side, isGift) => {
+                const article = item[`${side}_article`];
+                const display = item[`${side}_display`] || article || item[`user_${side}`];
+                const pill = renderProductCell(display, item[`user_${side}`], item[`${side}_info`], isGift);
+                return article && article !== display
+                  ? `${pill}<span class="hint">Артикул Хорошоп: ${esc(article)}</span>`
+                  : pill;
+              };
+              return `<tr>
+                <td>${productCell('primary', false)}</td>
+                <td>${productCell('gift', true)}</td>
+                <td><span class="tag ${esc(kind)}">${esc(label)}</span>${item.message ? `<div class="hint">${esc(item.message)}</div>` : ''}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    function renderCampaignLogs(logs) {
+      document.getElementById('camp-modal-logs-count').textContent = logs.length;
+      document.getElementById('camp-modal-logs-content').innerHTML = logs.length ? logs.map(entry => {
+        if (typeof entry === 'string') {
+          const kind = entry.includes('[ERROR]') ? 'error' : entry.includes('[WARN]') ? 'warn' : 'info';
+          return `<div class="camp-log-item ${kind}">${esc(entry)}</div>`;
+        }
+        const kind = ({ warning: 'warn', error: 'error', success: 'success' })[entry?.level] || 'info';
+        const time = entry?.timestamp ? `<time datetime="${esc(entry.timestamp.replace(' ', 'T'))}">${esc(entry.timestamp)}</time> · ` : '';
+        return `<div class="camp-log-item ${kind}">${time}${esc(entry?.message)}</div>`;
+      }).join('') : '<p class="empty">Журнал акції порожній.</p>';
+    }
+
+    function setCampaignSyncStatus(message, kind = '') {
+      const status = document.getElementById('camp-modal-sync-status');
+      status.hidden = !message;
+      status.className = `operation-status ${kind}`;
+      status.textContent = message || '';
+    }
+
+    async function verifyCampaign(campaign, button) {
+      setCampaignSyncStatus('Отримуємо актуальні подарунки з Хорошоп...', 'busy');
+      await withBusy(button, 'Звіряємо...', async () => {
+        try {
+          const resp = await fetch(`/api/campaigns/${encodeURIComponent(campaign.id)}/verify`, { method: 'POST' });
+          const data = await readResponse(resp);
+          if (!resp.ok) throw new Error(data.detail || data || 'Помилка звірки з Хорошоп.');
+          const missing = data.items.length - data.present_count;
+          const message = `Підтверджено в Хорошоп: ${data.present_count} з ${data.items.length} зв'язків.${missing ? ` Відсутні: ${missing}.` : ''}`;
+          const kind = missing ? 'warn' : 'ok';
+          if (currentModalCampaign === campaign) {
+            renderCampaignItems(campaign, data.items);
+            setCampaignSyncStatus(message, kind);
+            switchCampaignModalTab('items');
+          }
+          setMessage(`Акція «${campaign.name}». ${message}`, kind);
+        } catch (err) {
+          if (currentModalCampaign === campaign) setCampaignSyncStatus(err.message, 'error');
+          setMessage(`Акція «${campaign.name}». ${err.message}`, 'error');
+        }
+      });
+    }
 
     async function openCampaignDetails(id) {
       try {
@@ -2195,73 +2312,24 @@
           throw new Error(err.detail || err || 'Помилка завантаження деталей акції.');
         }
         const data = await resp.json();
-        currentModalCampaignId = id;
+        currentModalCampaign = data;
 
         document.getElementById('camp-modal-title').textContent = data.name || 'Акція';
         document.getElementById('camp-modal-dates').innerHTML = `
-          🗓️ Період: <b>${formatDateNice(data.start_at)}</b> — <b>${formatDateNice(data.end_at)}</b>
+          🗓️ Період: <b>${esc(data.start_display || formatDateNice(data.start_at))}</b> — <b>${esc(data.end_display || formatDateNice(data.end_at))}</b>
           <span style="margin-left:10px; color:#8c9bb3;">ID: <code>${esc(data.id)}</code></span>
+          ${data.applied_at ? `<div>Активовано ${esc(formatDateNice(data.applied_at))}</div>` : ''}
         `;
         document.getElementById('camp-modal-badge').innerHTML = `
-          <span class="camp-badge ${esc(data.status)}">${esc(data.status_label)} • ${esc(data.countdown)}</span>
+          <span class="camp-badge ${esc(data.status)}" title="${esc(data.countdown?.detail)}">${esc(data.countdown?.badge || data.status)}</span>
         `;
 
-        const plans = data.resolved_plans || [];
-        const logs = data.logs || [];
-
-        document.getElementById('camp-modal-items-count').textContent = plans.length;
-        document.getElementById('camp-modal-logs-count').textContent = logs.length;
-
-        // Populate items table
-        const itemsWrap = document.getElementById('camp-modal-items-content');
-        if (!plans.length) {
-          itemsWrap.innerHTML = '<p class="empty">У цій акції немає товарів.</p>';
-        } else {
-          itemsWrap.innerHTML = `
-            <table>
-              <thead>
-                <tr>
-                  <th style="min-width:240px;">Основний товар</th>
-                  <th style="width:36px; text-align:center;"></th>
-                  <th style="min-width:240px;">Подарунок</th>
-                  <th style="min-width:180px;">Цільові варіації</th>
-                  <th>Стан</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${plans.map(p => {
-                  const varCount = (p.target_primary_ids || []).length;
-                  const giftCount = (p.target_gift_ids || []).length;
-                  return `
-                    <tr>
-                      <td>${renderProductCell(p.primary_display, p.user_primary, p.primary_info, false)}</td>
-                      <td style="text-align:center;"><span class="arrow-icon">➔</span></td>
-                      <td>${renderProductCell(p.gift_display, p.user_gift, p.gift_info, true)}</td>
-                      <td>
-                        <span style="font-size:12px; color:#556782;">ID товару: ${esc(p.target_primary_ids?.join(', ') || '—')}</span>
-                        ${varCount > 1 || giftCount > 1 ? `<br><span style="font-size:11px; color:#2e9b69; font-weight:700;">🔄 Розкрито ${varCount} вар. товару ➔ ${giftCount} вар. подарунка</span>` : ''}
-                      </td>
-                      <td><span class="tag ${p.ready ? 'synced' : 'error'}">${p.ready ? 'Готово' : 'Помилка'}</span></td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          `;
-        }
-
-        // Populate logs list
-        const logsWrap = document.getElementById('camp-modal-logs-content');
-        if (!logs.length) {
-          logsWrap.innerHTML = '<p class="empty">Журнал акції порожній.</p>';
-        } else {
-          logsWrap.innerHTML = logs.map(l => {
-            let cls = 'info';
-            if (l.includes('[WARN]')) cls = 'warn';
-            if (l.includes('[ERROR]')) cls = 'error';
-            return `<div class="camp-log-item ${cls}">${esc(l)}</div>`;
-          }).join('');
-        }
+        renderCampaignItems(data);
+        renderCampaignLogs(data.logs || []);
+        setCampaignSyncStatus(data.error_message, data.status === 'error' ? 'error' : 'warn');
+        const verifyButton = document.getElementById('camp-modal-verify-btn');
+        verifyButton.hidden = data.status !== 'active' || !data.applied_items?.length;
+        verifyButton.onclick = () => verifyCampaign(data, verifyButton);
 
         document.getElementById('camp-modal-export-btn').onclick = () => {
           window.location.href = `/api/campaigns/${encodeURIComponent(id)}/export`;
@@ -2278,6 +2346,7 @@
     function closeCampaignModal() {
       const modal = document.getElementById('campaign-modal');
       if (modal) modal.classList.remove('visible');
+      currentModalCampaign = null;
     }
 
     function switchCampaignModalTab(tab) {
