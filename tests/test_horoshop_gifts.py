@@ -113,6 +113,24 @@ class HoroshopGiftsTests(unittest.TestCase):
             self.assertEqual(hub.call_count, 1)
             self.assertIn("alt_parent", direct.call_args.args[1]["includedParams"])
 
+    def test_category_directory_lists_unique_ids_and_counts_both_assignments(self) -> None:
+        from gifts_server import catalog_categories_endpoint
+
+        shared = {"id": 12, "value": {"ua": "Іграшки/Конструктори", "ru": "Игрушки/Конструкторы"}}
+        duplicate_name = {"id": 34, "value": "Хобі/Конструктори"}
+        products = [
+            {"article": "P1", "parent": shared, "alt_parent": [shared, duplicate_name, duplicate_name]},
+            {"article": "P1", "parent": shared},
+            {"article": "P2", "parent": {"id": 0}, "alt_parent": [shared]},
+        ]
+        with patch("exporthub_bridge.ExportHubBridge.fetch_catalog", return_value=(products, {})) as hub:
+            self.assertEqual(catalog_categories_endpoint()["items"], [
+                {"id": "12", "path": "Іграшки/Конструктори", "main_count": 1, "additional_count": 2},
+                {"id": "34", "path": "Хобі/Конструктори", "main_count": 0, "additional_count": 1},
+            ])
+        self.assertTrue(hub.call_args.kwargs["cache_only"])
+        self.assertEqual(hub.call_args.kwargs["fields"], ["article", "parent", "alt_parent"])
+
     def test_manual_gift_list_is_imported_in_one_update_with_existing_gifts(self) -> None:
         from starlette.requests import Request
         import gifts_server

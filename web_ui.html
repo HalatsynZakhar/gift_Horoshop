@@ -697,6 +697,23 @@
     .campaign-product-group .actions { padding: 0 12px 12px; }
     .campaign-group-meta { margin-left: 8px; color: #556782; font-size: 12px; }
     #camp-extend-form { padding: 10px 18px; border-top: 1px solid #d5deeb; }
+    #category-catalog { width: min(880px, calc(100% - 24px)); max-height: 88vh; padding: 0; border: 1px solid #d5deeb; border-radius: 10px; color: #172033; box-shadow: 0 20px 48px #0f172a55; }
+    #category-catalog::backdrop { background: #0f172a99; }
+    .category-catalog-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-bottom: 1px solid #d5deeb; background: #fff; }
+    .category-catalog-body { padding: 16px 18px; }
+    .category-catalog-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(185px, auto); gap: 10px; }
+    .category-catalog-controls select { min-height: 42px; padding: 8px; border: 1px solid #b7c3d5; border-radius: 4px; font: inherit; background: #fff; color: inherit; }
+    .category-catalog-table { max-height: 46vh; overflow: auto; }
+    .category-catalog-table td:first-child, .category-catalog-table td:nth-child(3), .category-catalog-table td:nth-child(4) { white-space: nowrap; }
+    .category-catalog-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+    .category-catalog-actions button { min-height: 31px; padding: 4px 8px; }
+    .category-examples { margin-bottom: 14px; padding: 10px 12px; border: 1px solid #d5deeb; border-radius: 6px; background: #f8fafc; }
+    .category-examples summary { cursor: pointer; font-weight: 700; }
+    .category-examples dl { display: grid; grid-template-columns: minmax(125px, auto) minmax(0, 1fr); gap: 8px 14px; margin: 12px 0 0; font-size: 13px; }
+    .category-examples dd { margin: 0; overflow-wrap: anywhere; }
+    @media (max-width: 540px) {
+      .category-catalog-controls, .category-examples dl { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -823,6 +840,7 @@
               <label>Подарунки для кожного товару<textarea id="camp-gift-selection" rows="2" placeholder="GIFT-01; GIFT-02 або category:123"></textarea></label>
             </div>
             <p class="hint" style="margin:0;">В обох полях можна вказувати артикули, <code>brand:LEGO</code> або <code>category:123</code> (основна чи додаткова). Для окремого пошуку використовуйте <code>main-category:123</code> або <code>additional-category:123</code>. Працюють ID та назви. Склад груп зберігається при створенні акції.</p>
+            <div><button type="button" class="secondary" data-category-primary="camp-primary-selection" data-category-gift="camp-gift-selection">Каталог категорій і приклади</button></div>
 
             <div style="display:flex; flex-wrap:wrap; gap:18px; align-items:center; padding:10px 14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
               <label class="checkline" style="min-height:auto;">
@@ -890,6 +908,7 @@
         <div id="single-live-preview" class="live-preview-box" style="display:none; margin-top:12px;"></div>
         <div class="actions">
           <button id="create-gift" type="button">Додати подарунки</button>
+          <button type="button" class="secondary" data-category-primary="primary-display" data-category-gift="gift-display">Каталог категорій і приклади</button>
           <button class="secondary" id="download-report-one" type="button" hidden>Завантажити детальний звіт</button>
         </div>
       </section>
@@ -1062,6 +1081,37 @@
       </div>
     </div>
   </div>
+
+  <dialog id="category-catalog" aria-labelledby="category-catalog-title">
+    <form method="dialog" class="category-catalog-bar">
+      <h2 id="category-catalog-title">Каталог категорій</h2>
+      <button class="secondary" type="submit">Закрити</button>
+    </form>
+    <div class="category-catalog-body">
+      <p class="section-note">Категорії, до яких прикріплені товари у знімку Хаба. Шукайте за назвою або ID і вставляйте категорію в потрібне поле.</p>
+      <details class="category-examples" style="margin-top:12px;">
+        <summary>Як прикріпити категорію · приклади для форми, списку та Excel</summary>
+        <dl id="category-examples-list"></dl>
+      </details>
+      <div class="category-catalog-controls">
+        <label>Пошук за ID, назвою або шляхом<input type="search" id="category-catalog-search" autofocus placeholder="Наприклад, 123 або Конструктори"></label>
+        <label>Тип прив’язки
+          <select id="category-catalog-kind">
+            <option value="category">Основна або додаткова</option>
+            <option value="main-category">Лише основна</option>
+            <option value="additional-category">Лише додаткова</option>
+          </select>
+        </label>
+      </div>
+      <p id="category-catalog-status" class="hint" role="status"></p>
+      <div class="table-wrap category-catalog-table" id="category-catalog-table" hidden>
+        <table>
+          <thead><tr><th>ID</th><th>Категорія</th><th>Основна, SKU</th><th>Додаткова, SKU</th><th>Вставити</th></tr></thead>
+          <tbody id="category-catalog-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
 
   <script>
     let associations = [];
@@ -1739,6 +1789,124 @@
       }
       return [...values.values()];
     }
+
+    const categoryCatalog = document.getElementById('category-catalog');
+    const categorySearch = document.getElementById('category-catalog-search');
+    const categoryKind = document.getElementById('category-catalog-kind');
+    const categoryStatus = document.getElementById('category-catalog-status');
+    const categoryTable = document.getElementById('category-catalog-table');
+    const categoryRows = document.getElementById('category-catalog-rows');
+    let categoryItems = [];
+    let categoryLauncher = null;
+    let categoryLoading = false;
+    let categoryRequest = 0;
+
+    function categoryPathKey(value) {
+      return value.trim().toLowerCase().replace(/\s*[\\/]\s*/g, '/');
+    }
+
+    function renderCategoryExamples() {
+      const mainId = categoryItems.find(item => item.main_count)?.id || '123';
+      const additionalId = categoryItems.find(item => item.additional_count)?.id || '456';
+      const secondId = categoryItems.find(item => item.id !== mainId)?.id || '456';
+      const paths = categoryItems.map(item => item.path).filter(path => path && !/[;,\t\r\n]/.test(path));
+      const fullPath = paths.find(path => categoryPathKey(path).includes('/')) || paths[0] || 'Іграшки/Конструктори';
+      const names = paths.map(path => categoryPathKey(path).split('/').at(-1));
+      const uniqueName = paths.find((path, index) => names.indexOf(names[index]) === names.lastIndexOf(names[index]));
+      const name = uniqueName ? uniqueName.split(/[\\/]/).at(-1).trim() : 'Конструктори';
+      const examples = [
+        ['За ID · у будь-яке поле', `category:${mainId}`, 'Товари з основної або додаткової категорії.'],
+        ['За назвою · у будь-яке поле', `category:${name}`, 'Назва має бути однозначною.'],
+        ['За повним шляхом', `category:${fullPath}`, 'Для категорій з однаковими назвами.'],
+        ['Лише основна категорія', `main-category:${mainId}`, 'Товари, для яких ця категорія основна.'],
+        ['Лише додаткова категорія', `additional-category:${additionalId}`, 'Товари, у яких ця категорія додаткова.'],
+        ['Дві категорії в одному полі', `category:${mainId}; category:${secondId}`, 'Додаються товари з обох категорій.'],
+        ['Артикул і категорія в одному полі', `01063; category:${mainId}`, 'Додаються зазначений товар і товари категорії.'],
+        ['Поле «Основні товари» → «Подарунки»', `main-category:${mainId} → additional-category:${additionalId}`, 'Вставте кожну частину у відповідне поле.'],
+        ['Вставлений список акції · один рядок', `01063, 01064; category:${mainId}; GIFT-01`, 'Ліворуч від першої крапки з комою — основні товари, праворуч — подарунки.'],
+        ['Excel · один рядок', `A2: category:${mainId} · B2: additional-category:${additionalId}; GIFT-01`, 'Внесіть значення у дві окремі клітинки без позначок A2 і B2.'],
+      ];
+      document.getElementById('category-examples-list').innerHTML = examples.map(([label, example, note]) => `
+        <dt>${esc(label)}</dt><dd><code>${esc(example)}</code><br><span class="hint">${esc(note)}</span></dd>
+      `).join('');
+    }
+
+    function renderCategoryCatalog() {
+      if (categoryLoading) return;
+      const query = categoryPathKey(categorySearch.value);
+      const kind = categoryKind.value;
+      const matches = categoryItems.filter(item =>
+        (kind !== 'main-category' || item.main_count > 0) &&
+        (kind !== 'additional-category' || item.additional_count > 0) &&
+        (item.id.includes(query) || categoryPathKey(item.path).includes(query))
+      );
+      categoryStatus.textContent = matches.length ? `Показано категорій: ${matches.length} з ${categoryItems.length}.` : 'Категорій не знайдено.';
+      categoryTable.hidden = !matches.length;
+      categoryRows.innerHTML = matches.map(item => `
+        <tr>
+          <td><code>${esc(item.id)}</code></td>
+          <td>${esc(item.path || '—')}</td>
+          <td>${item.main_count}</td>
+          <td>${item.additional_count}</td>
+          <td><div class="category-catalog-actions">
+            <button type="button" class="secondary" data-category-id="${esc(item.id)}" data-category-side="primary">До товарів</button>
+            <button type="button" class="secondary" data-category-id="${esc(item.id)}" data-category-side="gift">До подарунків</button>
+          </div></td>
+        </tr>
+      `).join('');
+    }
+
+    async function openCategoryCatalog(launcher) {
+      const request = ++categoryRequest;
+      categoryLauncher = launcher;
+      categoryItems = [];
+      categoryLoading = true;
+      categorySearch.value = '';
+      categoryKind.value = 'category';
+      categoryStatus.textContent = 'Завантажуємо категорії зі знімка Хаба...';
+      categoryTable.hidden = true;
+      renderCategoryExamples();
+      categoryCatalog.showModal();
+      try {
+        const response = await fetch('/api/catalog/categories');
+        const data = await readResponse(response);
+        if (!response.ok) throw new Error(data.detail || 'Не вдалося завантажити категорії.');
+        if (request !== categoryRequest) return;
+        categoryItems = data.items;
+        categoryLoading = false;
+        renderCategoryExamples();
+        renderCategoryCatalog();
+      } catch (error) {
+        if (request !== categoryRequest) return;
+        categoryStatus.textContent = error.message;
+      }
+    }
+
+    document.querySelectorAll('[data-category-primary]').forEach(button => {
+      button.addEventListener('click', () => openCategoryCatalog(button));
+    });
+    categoryCatalog.addEventListener('close', () => {
+      if (!categoryCatalog.open) {
+        categoryLauncher = null;
+        categoryRequest += 1;
+      }
+    });
+    categorySearch.addEventListener('input', renderCategoryCatalog);
+    categoryKind.addEventListener('change', renderCategoryCatalog);
+    categoryRows.addEventListener('click', event => {
+      const button = event.target.closest('button[data-category-id]');
+      if (!button || !categoryLauncher) return;
+      const key = button.dataset.categorySide === 'primary' ? 'categoryPrimary' : 'categoryGift';
+      const field = document.getElementById(categoryLauncher.dataset[key]);
+      const selector = `${categoryKind.value}:${button.dataset.categoryId}`;
+      if (!articleSelections(field.value).some(value => value.toLowerCase() === selector)) {
+        const current = field.value.trimEnd();
+        field.value = current ? `${current}\n${selector}` : selector;
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      categoryCatalog.close();
+      field.focus();
+    });
 
     async function updateSingleLivePreview() {
       const primaryInput = document.getElementById('primary-display');

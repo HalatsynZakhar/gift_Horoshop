@@ -849,6 +849,32 @@ def category_key(value: str) -> str:
     return "/".join(part.strip().casefold() for part in re.split(r"[\\/]", value) if part.strip())
 
 
+def catalog_category_directory(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    categories: dict[str, dict[str, Any]] = {}
+    for product in products:
+        article = normalize(product.get("article"))
+        if not article:
+            continue
+        additional = product.get("alt_parent")
+        groups = (("main", [product.get("parent")]), ("additional", additional if isinstance(additional, list) else []))
+        for kind, references in groups:
+            for reference in references:
+                if not isinstance(reference, dict):
+                    continue
+                category_id = normalize(reference.get("id"))
+                if not category_id.isdecimal() or int(category_id) <= 0:
+                    continue
+                category = categories.setdefault(category_id, {"path": "", "main": set(), "additional": set()})
+                if not category["path"]:
+                    category["path"] = next(iter(catalog_labels(reference.get("value"))), "")
+                category[kind].add(article)
+
+    return [
+        {"id": category_id, "path": category["path"], "main_count": len(category["main"]), "additional_count": len(category["additional"])}
+        for category_id, category in sorted(categories.items(), key=lambda entry: int(entry[0]))
+    ]
+
+
 class CatalogIndex:
     def __init__(self, products: list[CatalogProduct]) -> None:
         self.products = products
@@ -1257,15 +1283,7 @@ class HoroshopClient:
     def export_campaign_catalog(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         if fresh:
             return self._export_direct()
-        from exporthub_bridge import ExportHubBridge, ExportHubUnavailableError
-
-        try:
-            products, _ = ExportHubBridge(client_name="gift_Horoshop").fetch_catalog(
-                fields=CATALOG_FIELDS, cache_only=True, max_age_seconds=None,
-            )
-        except ExportHubUnavailableError as error:
-            raise HoroshopGiftsError(f"Збережений експорт Хаба недоступний: {error}") from error
-        return products
+        return export_cached_catalog(CATALOG_FIELDS)
 
     def _export_direct(self, articles: list[str] | None = None) -> list[dict[str, Any]]:
         offset = 0
@@ -1301,6 +1319,18 @@ class HoroshopClient:
         if not products:
             return {"status": "OK", "response": {"log": []}}
         return self._post("/api/catalog/import/", {"token": self.token(), "products": products})
+
+
+def export_cached_catalog(fields: list[str]) -> list[dict[str, Any]]:
+    from exporthub_bridge import ExportHubBridge, ExportHubUnavailableError
+
+    try:
+        products, _ = ExportHubBridge(client_name="gift_Horoshop").fetch_catalog(
+            fields=fields, cache_only=True, max_age_seconds=None,
+        )
+    except ExportHubUnavailableError as error:
+        raise HoroshopGiftsError(f"Збережений експорт Хаба недоступний: {error}") from error
+    return [product for product in products if isinstance(product, dict)]
 
 
 def import_results(response: dict[str, Any]) -> dict[str, tuple[bool, str]]:

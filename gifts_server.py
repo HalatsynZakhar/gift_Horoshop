@@ -31,6 +31,8 @@ from horoshop_gifts import (
     build_mappings_excel,
     build_registry_excel,
     build_report_excel,
+    catalog_category_directory,
+    export_cached_catalog,
     gift_rows_for_selection,
     import_results,
     load_article_mappings,
@@ -737,6 +739,15 @@ def products_info(articles: str = "") -> dict[str, Any]:
         "items": [images_feed.get_product_meta(art) for art in raw_list],
         "images_loaded": images_feed.is_loaded(),
     }
+
+
+@app.get("/api/catalog/categories")
+def catalog_categories_endpoint() -> dict[str, Any]:
+    try:
+        products = export_cached_catalog(["article", "parent", "alt_parent"])
+    except HoroshopGiftsError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    return {"items": catalog_category_directory(products)}
 
 
 @app.get("/api/images/status")
