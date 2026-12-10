@@ -1,9 +1,13 @@
+import asyncio
 import datetime
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from openpyxl import load_workbook
 
 from campaign_manager import (
     CampaignScheduler,
@@ -185,13 +189,56 @@ class CampaignManagerTests(unittest.TestCase):
             self.assertEqual([item["present"] for item in result["items"]], [True, False])
             self.assertEqual(storage.get(campaign.id).to_dict(), campaign.to_dict())
 
+    def test_campaign_template_round_trip_with_excel_dates_and_multiple_gifts(self):
+        from starlette.datastructures import FormData, UploadFile
+        from starlette.requests import Request
+        import gifts_server
+
+        workbook = load_workbook(io.BytesIO(gifts_server.download_template(campaign=True).body))
+        start = datetime.datetime.now().replace(microsecond=0) + datetime.timedelta(days=5)
+        end = start + datetime.timedelta(days=2)
+        workbook["Подарунки"]["A2"] = "0007"
+        workbook["Подарунки"]["B2"] = "001; 1"
+        workbook["Період акції"]["A2"] = start
+        workbook["Період акції"]["B2"] = end.strftime("%d.%m.%Y %H:%M:%S")
+        contents = io.BytesIO()
+        workbook.save(contents)
+        workbook.close()
+
+        def request(**overrides):
+            req = Request({"type": "http", "headers": [(b"content-type", b"multipart/form-data")]})
+            req._form = FormData({
+                "file": UploadFile(io.BytesIO(contents.getvalue()), filename="campaign.xlsx"),
+                "pairs_text": "0007;G3;G4", "name": "Template campaign", "use_mappings": "false", **overrides,
+            })
+            return req
+
+        catalog = CatalogIndex([CatalogProduct(article, article, ()) for article in ("0007", "001", "1", "G3", "G4")])
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch.object(gifts_server, "catalog_for", return_value=(catalog, None)),
+            patch.object(gifts_server, "campaign_storage", new_callable=lambda: CampaignStorage(Path(tmpdir) / "campaigns.json")),
+        ):
+            preview = asyncio.run(gifts_server.preview_campaign_endpoint(request()))
+            created = asyncio.run(gifts_server.create_campaign_endpoint(request()))["campaign"]
+            override = end + datetime.timedelta(days=1)
+            overridden = asyncio.run(gifts_server.create_campaign_endpoint(request(end_at=override.isoformat())))["campaign"]
+
+        self.assertEqual(preview["ready_count"], 4)
+        self.assertEqual(preview["start_at"], start.isoformat())
+        self.assertEqual(preview["end_at"], end.isoformat())
+        self.assertEqual(created["start_at"], format_iso_dt(start))
+        self.assertEqual(created["end_at"], format_iso_dt(end))
+        self.assertEqual(overridden["end_at"], format_iso_dt(override))
+        self.assertEqual([pair["gift_article"] for pair in created["resolved_plans"]], ["001", "1", "G3", "G4"])
+
     def test_campaign_api_flow(self):
         import asyncio
         from starlette.requests import Request
         import gifts_server
 
         # Mock catalog_for so network is not touched
-        mock_cat = CatalogIndex([CatalogProduct("P1", "P1-DISP", ()), CatalogProduct("G1", "G1-DISP", ())])
+        mock_cat = CatalogIndex([CatalogProduct(article, f"{article}-DISP", ()) for article in ("P1", "G1", "G2")])
         orig_cat_func = gifts_server.catalog_for
         gifts_server.catalog_for = lambda creds: (mock_cat, None)
 
@@ -201,7 +248,7 @@ class CampaignManagerTests(unittest.TestCase):
                 "name": "Новорічна акція",
                 "start_at": "2026-12-25 00:00",
                 "end_at": "2027-01-10 23:59",
-                "raw_rows": [{"primary": "P1", "gift": "G1"}],
+                "raw_rows": [{"primary": "P1", "gift": ["G1", "G2"]}],
                 "normalize_articles": True,
                 "use_mappings": False,
                 "activate_now": False,
@@ -229,6 +276,7 @@ class CampaignManagerTests(unittest.TestCase):
             self.assertEqual(detail["id"], camp_id)
             self.assertEqual(detail["name"], "Новорічна акція")
             self.assertEqual(detail["status"], "pending")
+            self.assertEqual([item["gift_article"] for item in detail["resolved_plans"]], ["G1", "G2"])
 
             # 2. List campaigns
             listed = gifts_server.list_campaigns_endpoint()

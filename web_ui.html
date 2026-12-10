@@ -43,8 +43,9 @@
     .checkline input { width: auto; min-height: 0; }
     label { display: grid; gap: 7px; color: #344258; font-size: 13px; font-weight: 700; }
     label .hint { color: #758299; font-size: 12px; font-weight: 400; }
-    input { min-height: 42px; width: 100%; padding: 9px 11px; color: #172033; background: #fff; border: 1px solid #b7c3d5; border-radius: 4px; outline: none; }
-    input:focus { border-color: #2d67b2; box-shadow: 0 0 0 3px #dceaff; }
+    input, #gift-display { min-height: 42px; width: 100%; padding: 9px 11px; color: #172033; background: #fff; border: 1px solid #b7c3d5; border-radius: 4px; outline: none; }
+    input:focus, #gift-display:focus { border-color: #2d67b2; box-shadow: 0 0 0 3px #dceaff; }
+    #gift-display { font: inherit; resize: vertical; }
     input.input-error { border-color: #c53848; background: #fff3f4; box-shadow: 0 0 0 3px #ffe0e4; }
     input[type="file"] { padding: 7px; }
 
@@ -752,6 +753,7 @@
             <h2>🗓️ Створити нову тимчасову акцію</h2>
             <p class="section-note">Задайте назву, точну дату та час початку й завершення. У момент старту подарунки автоматично створюються в Хорошоп (з урахуванням варіацій із бази сопоставлень), а після закінчення акції — автоматично видаляються.</p>
           </div>
+          <a class="link-button secondary" href="/api/template?campaign=true">Завантажити шаблон акції</a>
         </div>
 
         <div style="background:#fff; border:1px solid #d5deeb; border-radius:8px; padding:20px; box-shadow:0 1px 4px rgba(23,32,51,0.04);">
@@ -765,7 +767,7 @@
               <div>
                 <label>
                   Дата та час початку *
-                  <input type="datetime-local" id="camp-start">
+                  <input type="datetime-local" id="camp-start" step="1">
                 </label>
                 <div class="chip-group">
                   <span style="font-size:11px; color:#627088; align-self:center;">Швидкий вибір:</span>
@@ -778,7 +780,7 @@
               <div>
                 <label>
                   Дата та час завершення *
-                  <input type="datetime-local" id="camp-end">
+                  <input type="datetime-local" id="camp-end" step="1">
                 </label>
                 <div class="chip-group">
                   <span style="font-size:11px; color:#627088; align-self:center;">Тривалість:</span>
@@ -798,7 +800,7 @@
                   <input id="camp-file" type="file" accept=".xlsx,.xlsm">
                   <div>
                     <span class="file-drop-title">Перетягніть Excel-файл або натисніть (.xlsx, .xlsm)</span>
-                    <span class="file-drop-text">Два стовпці: артикул основного товару та артикул подарунка.</span>
+                    <span class="file-drop-text">Вкажіть товар і подарунки через крапку з комою. Дати можна заповнити на аркуші «Період акції» або у формі.</span>
                     <span class="file-name" id="camp-file-name"></span>
                   </div>
                   <button class="secondary" id="camp-clear-file" type="button" hidden>Відкріпити</button>
@@ -807,7 +809,7 @@
 
               <div>
                 <span style="font-size:13px; font-weight:700; color:#344258; display:block; margin-bottom:4px;">2. Або вставте список артикулів вручну</span>
-                <textarea id="camp-pairs-text" rows="4" style="width:100%; min-height:94px; padding:8px 10px; border:1px solid #b7c3d5; border-radius:5px; font-family:Consolas, monospace; font-size:13px;" placeholder="Артикул основного ; Артикул подарунка&#10;01063;GIFT-01&#10;01064;GIFT-02"></textarea>
+                <textarea id="camp-pairs-text" rows="4" style="width:100%; min-height:94px; padding:8px 10px; border:1px solid #b7c3d5; border-radius:5px; font-family:Consolas, monospace; font-size:13px;" placeholder="Один товар на рядок, далі його подарунки&#10;01063;GIFT-01;GIFT-02&#10;01064;GIFT-03"></textarea>
               </div>
             </div>
 
@@ -862,16 +864,16 @@
     <div id="tab-gifts" class="tab-pane" role="tabpanel">
       <section class="section" style="padding-top:10px;">
         <div class="section-head">
-          <h2>Додати подарунок вручну</h2>
+          <h2>Додати подарунки вручну</h2>
           <p class="section-note">Вказуйте артикул зі сайту, внутрішній артикул Хорошоп або артикул із бази сопоставлень. Якщо артикул розкривається у кілька варіацій, усі знайдені варіації подарунка призначаються всім знайденим варіаціям основного товару.</p>
         </div>
         <div class="grid two">
           <label>Артикул основного товару<input id="primary-display" placeholder="Наприклад, 01063"></label>
-          <label>Артикул подарунка<input id="gift-display" placeholder="Наприклад, GIFT-01"></label>
+          <label>Артикули подарунків<textarea id="gift-display" rows="2" placeholder="GIFT-01; GIFT-02"></textarea><span class="hint">Розділяйте крапкою з комою або вводьте по одному артикулу з нового рядка.</span></label>
         </div>
         <div id="single-live-preview" class="live-preview-box" style="display:none; margin-top:12px;"></div>
         <div class="actions">
-          <button id="create-gift" type="button">Додати подарунок</button>
+          <button id="create-gift" type="button">Додати подарунки</button>
           <button class="secondary" id="download-report-one" type="button" hidden>Завантажити детальний звіт</button>
         </div>
       </section>
@@ -894,7 +896,7 @@
               <input id="file" type="file" accept=".xlsx,.xlsm">
               <div>
                 <span class="file-drop-title">Перетягніть Excel-файл подарунків сюди або натисніть для вибору</span>
-                <span class="file-drop-text">Підтримуються .xlsx та .xlsm. Два стовпці: артикул основного товару та артикул подарунка (плюс необов'язковий «Видалити (Так)»).</span>
+                <span class="file-drop-text">Формати .xlsx та .xlsm. Укажіть артикул товару й артикули подарунків через крапку з комою. «Видалити (Так)» застосовується до всіх подарунків у рядку.</span>
                 <span class="file-name" id="file-name"></span>
               </div>
               <button class="secondary" id="clear-file" type="button" hidden>Відкріпити файл</button>
@@ -909,7 +911,7 @@
             <p class="section-note" style="margin-top: 14px;">Для масового видалення спочатку вивантажте поточні подарунки нижче, позначте потрібні рядки «Так» у стовпці «Видалити (Так)» і завантажте цей файл сюди.</p>
           </div>
           <div class="workflow" aria-label="Порядок масової операції">
-            <div class="workflow-item"><span class="workflow-number">1</span><div><strong>Заповніть шаблон</strong><p>Кожен рядок додає зв'язок між основним товаром і подарунком з автоматичним розкриттям варіацій із бази сопоставлень.</p></div></div>
+            <div class="workflow-item"><span class="workflow-number">1</span><div><strong>Заповніть шаблон</strong><p>Укажіть товар і один або кілька подарунків. Сервіс розкриє варіації з бази сопоставлень.</p></div></div>
             <div class="workflow-item"><span class="workflow-number">2</span><div><strong>Перевірте файл</strong><p>Статус «Готово до операції» означає, що рядок можна передати в Хорошоп.</p></div></div>
             <div class="workflow-item"><span class="workflow-number">3</span><div><strong>Виконайте операції</strong><p>Поточні подарунки товару не стираються, змінюються тільки зазначені зв'язки.</p></div></div>
           </div>
@@ -1416,12 +1418,12 @@
       applyFilter();
     }
 
-    async function loadAssociations(button = document.getElementById('refresh'), quiet = false) {
+    async function loadAssociations(button = document.getElementById('refresh'), quiet = false, forceRefresh = !quiet) {
       if (!validateCredentials()) return;
       await withBusy(button, 'Оновлення...', async () => {
         try {
           setStatus('Завантажуємо поточні подарунки з Хорошоп.', 'busy');
-          const data = await jsonApi('/api/gifts/list', { ...credentials(), force_refresh: !quiet });
+          const data = await jsonApi('/api/gifts/list', { ...credentials(), force_refresh: forceRefresh });
           renderState(data);
           const message = `Поточні подарунки завантажено. Зв'язків: ${data.count}.`;
           setStatus(message, 'ok');
@@ -1439,8 +1441,7 @@
         try {
           clearFailedExcel();
           clearReportExcel();
-          setStatus('Перевіряємо товари та додаємо подарунок.', 'busy');
-          setMessage('Додавання подарунка...', 'busy');
+          setStatus('Перевіряємо товари та додаємо подарунки.', 'busy');
           const data = await jsonApi('/api/gifts/create', {
             ...credentials(),
             primary_display: document.getElementById('primary-display').value,
@@ -1450,13 +1451,16 @@
           renderResult(data.items || []);
           setFailedExcel(data.failed_excel, data.failed_excel_name);
           setReportExcel(data.report_excel, data.report_excel_name);
-          if (data.errors) throw new Error(data.items.map(item => item.message).filter(Boolean).join('; ') || 'Не вдалося додати подарунок.');
-          const suffix = data.report_excel ? ' Детальний звіт готовий до завантаження.' : '';
-          setStatus(`Подарунок призначено (${data.imported}). Оновлюємо список зв'язків.${suffix}`, 'ok');
-          setMessage(`Подарунок призначено (${data.imported}).`, 'ok');
-          document.getElementById('primary-display').value = '';
-          document.getElementById('gift-display').value = '';
-          await loadAssociations(null, true);
+          if (!data.errors) {
+            document.getElementById('primary-display').value = '';
+            document.getElementById('gift-display').value = '';
+            triggerPreviewUpdate();
+          }
+          if (data.imported) await loadAssociations(null, true, true);
+          const message = `Призначено зв'язків: ${data.imported}.${data.errors ? ` Помилок: ${data.errors}.` : ''}`;
+          const kind = data.errors ? (data.imported ? 'warn' : 'error') : 'ok';
+          setStatus(message, kind);
+          setMessage(message, kind);
         } catch (error) {
           setStatus(error.message, 'error');
           setMessage(error.message, 'error');
@@ -1701,38 +1705,39 @@
     }));
     let previewDebounceTimer = null;
     async function updateSingleLivePreview() {
-      const primaryVal = document.getElementById('primary-display').value.trim();
-      const giftVal = document.getElementById('gift-display').value.trim();
+      const primaryInput = document.getElementById('primary-display');
+      const giftInput = document.getElementById('gift-display');
+      const primaryVal = primaryInput.value.trim();
+      const giftText = giftInput.value;
+      const gifts = new Map();
+      for (const part of giftText.split(/[;,\t\r\n]+/)) {
+        const article = part.trim();
+        const key = article.toUpperCase();
+        if (article && !gifts.has(key)) gifts.set(key, article);
+      }
+      const uniqueGifts = [...gifts.values()];
       const container = document.getElementById('single-live-preview');
       if (!container) return;
-      if (!primaryVal && !giftVal) {
+      if (!primaryVal && !uniqueGifts.length) {
         container.style.display = 'none';
         container.innerHTML = '';
         return;
       }
       container.style.display = 'flex';
-      const articlesToFetch = [primaryVal, giftVal].filter(Boolean);
+      const articlesToFetch = [primaryVal, ...uniqueGifts].filter(Boolean);
+      const metaMap = new Map();
       try {
         const res = await fetch(`/api/products/info?articles=${encodeURIComponent(articlesToFetch.join(','))}`);
         const data = await readResponse(res);
-        const metaMap = {};
-        (data.items || []).forEach(m => { if (m.article) metaMap[m.article.toUpperCase()] = m; });
-        const pInfo = metaMap[primaryVal.toUpperCase()] || null;
-        const gInfo = metaMap[giftVal.toUpperCase()] || null;
-        container.innerHTML = `
-          <div style="font-size:12px; font-weight:700; color:#536178; width:100%; margin-bottom:2px;">Попередній перегляд зв'язку:</div>
-          ${primaryVal ? renderProductPill(primaryVal, pInfo, false) : '<span style="color:#8c9bb3; font-size:13px; font-style:italic;">(вкажіть основний товар)</span>'}
-          <span class="arrow-icon">➔</span>
-          ${giftVal ? renderProductPill(giftVal, gInfo, true) : '<span style="color:#8c9bb3; font-size:13px; font-style:italic;">(вкажіть подарунок)</span>'}
-        `;
-      } catch (_) {
-        container.innerHTML = `
-          <div style="font-size:12px; font-weight:700; color:#536178; width:100%; margin-bottom:2px;">Попередній перегляд зв'язку:</div>
-          ${primaryVal ? renderProductPill(primaryVal, null, false) : '<span style="color:#8c9bb3; font-size:13px; font-style:italic;">(вкажіть основний товар)</span>'}
-          <span class="arrow-icon">➔</span>
-          ${giftVal ? renderProductPill(giftVal, null, true) : '<span style="color:#8c9bb3; font-size:13px; font-style:italic;">(вкажіть подарунок)</span>'}
-        `;
-      }
+        (data.items || []).forEach(m => { if (m.article) metaMap.set(m.article.toUpperCase(), m); });
+      } catch (_) {}
+      if (primaryInput.value.trim() !== primaryVal || giftInput.value !== giftText) return;
+      container.innerHTML = `
+        <div style="font-size:12px; font-weight:700; color:#536178; width:100%; margin-bottom:2px;">Попередній перегляд подарунків</div>
+        ${primaryVal ? renderProductPill(primaryVal, metaMap.get(primaryVal.toUpperCase())) : '<span class="hint">Вкажіть основний товар</span>'}
+        <span class="arrow-icon">➔</span>
+        ${uniqueGifts.length ? uniqueGifts.map(gift => renderProductPill(gift, metaMap.get(gift.toUpperCase()), true)).join('') : '<span class="hint">Вкажіть подарунки</span>'}
+      `;
     }
 
     function triggerPreviewUpdate() {
@@ -1851,9 +1856,20 @@
     const campFileDrop = document.getElementById('camp-file-drop');
     const campFileName = document.getElementById('camp-file-name');
     const campClearFile = document.getElementById('camp-clear-file');
+    const campaignDateFields = [
+      [document.getElementById('camp-start'), 'start_at'],
+      [document.getElementById('camp-end'), 'end_at'],
+    ];
+    for (const [field] of campaignDateFields) {
+      field.addEventListener('input', () => delete field.dataset.excelValue);
+    }
 
     function updateCampFileDrop() {
       const file = campFileInput?.files[0];
+      for (const [field] of campaignDateFields) {
+        if (field.value === field.dataset.excelValue) field.value = '';
+        delete field.dataset.excelValue;
+      }
       if (campFileDrop) {
         campFileDrop.classList.toggle('has-file', Boolean(file));
         campFileDrop.classList.toggle('no-file', !file);
@@ -1903,6 +1919,7 @@
         const form = new FormData();
         if (file) form.append('file', file);
         if (pairsText) form.append('pairs_text', pairsText);
+        for (const [field, key] of campaignDateFields) if (field.value) form.append(key, field.value);
         form.append('normalize_articles', normalizeArt ? 'true' : 'false');
         form.append('use_mappings', useMappings ? 'true' : 'false');
         for (const [k, v] of Object.entries(credentials())) form.append(k, v);
@@ -1917,6 +1934,14 @@
           const data = await readResponse(resp);
           if (!resp.ok) throw new Error(data.detail || data || 'Помилка перевірки.');
 
+          if (file && campFileInput.files[0] === file) {
+            for (const [field, key] of campaignDateFields) {
+              if (!field.value && data[key]) {
+                field.value = data[key];
+                field.dataset.excelValue = field.value;
+              }
+            }
+          }
           renderCampaignPreview(data);
           setStatus(`Перевірено: готово до акції ${data.ready_count}, помилок ${data.error_count}.`, data.error_count ? 'error' : 'ok');
           setMessage(`Перевірка акції: ${data.ready_count} готово, ${data.error_count} помилок.`, data.error_count ? 'error' : 'ok');
@@ -1998,17 +2023,17 @@
         document.getElementById('camp-name').focus();
         return;
       }
-      if (!startAt) {
+      if (!startAt && !file) {
         setStatus('Вкажіть дату та час початку акції.', 'error');
         document.getElementById('camp-start').focus();
         return;
       }
-      if (!endAt) {
+      if (!endAt && !file) {
         setStatus('Вкажіть дату та час завершення акції.', 'error');
         document.getElementById('camp-end').focus();
         return;
       }
-      if (new Date(endAt) <= new Date(startAt)) {
+      if (startAt && endAt && new Date(endAt) <= new Date(startAt)) {
         setStatus('Дата завершення має бути пізнішою за дату початку.', 'error');
         return;
       }

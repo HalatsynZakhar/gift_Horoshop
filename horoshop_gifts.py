@@ -4,17 +4,21 @@ import io
 import json
 import re
 from dataclasses import dataclass, replace
+from datetime import date, datetime
 from itertools import chain
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
+from zipfile import BadZipFile
 
 import requests
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils.exceptions import InvalidFileException
 
 
 DEFAULT_EXPORT_LIMIT = 500
+CAMPAIGN_PERIOD_SHEET = "Період акції"
 PUBLIC_LOG_PATH_JSON_PATTERN = re.compile(r'("public_log_path"\s*:\s*")(?P<value>[^"]*)(")')
 MAPPING_HEADER_MARKERS = (
     "артикул",
@@ -506,8 +510,26 @@ def parse_action(value: Any) -> str:
     raise ValueError("у колонці «Видалити (Так)» вкажіть Так або залиште її порожньою.")
 
 
+def split_gift_articles(value: Any) -> list[str]:
+    values = value if isinstance(value, list) else re.split(r"[;,\t\r\n]+", normalize(value))
+    articles: dict[str, str] = {}
+    for value in values:
+        article = normalize(value)
+        if article:
+            articles.setdefault(article.casefold(), article)
+    return list(articles.values())
+
+
 def parse_excel_gifts(data: bytes) -> list[GiftRow]:
-    workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    rows, _, _ = read_gifts_workbook(data)
+    return rows
+
+
+def read_gifts_workbook(data: bytes) -> tuple[list[GiftRow], str | date | datetime | None, str | date | datetime | None]:
+    try:
+        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except (BadZipFile, InvalidFileException) as error:
+        raise ValueError("Не вдалося відкрити Excel-файл. Завантажте файл у форматі .xlsx або .xlsm.") from error
     try:
         worksheet = workbook.worksheets[0]
         rows: list[GiftRow] = []
@@ -519,23 +541,27 @@ def parse_excel_gifts(data: bytes) -> list[GiftRow]:
             primary = normalize(row[0] if len(row) > 0 else "")
             if primary.casefold() in headers:
                 continue
-            gift = normalize(row[1] if len(row) > 1 else "")
+            gifts = split_gift_articles(row[1] if len(row) > 1 else "")
             try:
                 action = parse_action(row[2] if len(row) > 2 else "")
                 if not primary:
                     raise ValueError("вкажіть артикул основного товару.")
-                if not gift:
+                if not gifts:
                     raise ValueError("вкажіть артикул подарунка.")
-                key = (primary.casefold(), gift.casefold())
-                if key in seen:
-                    raise ValueError("цей зв'язок товару й подарунка повторюється.")
-                seen.add(key)
+                for gift in gifts:
+                    key = (primary.casefold(), gift.casefold())
+                    if key in seen:
+                        raise ValueError(f"зв'язок товару з подарунком «{gift}» повторюється.")
+                    seen.add(key)
+                    rows.append(GiftRow(primary, gift, row_number, action))
             except ValueError as error:
                 raise ValueError(f"Рядок {row_number}: {error}") from error
-            rows.append(GiftRow(primary, gift, row_number, action))
         if not rows:
             raise ValueError("Excel не містить жодного зв'язку подарунка.")
-        return rows
+        if CAMPAIGN_PERIOD_SHEET in workbook.sheetnames:
+            period = workbook[CAMPAIGN_PERIOD_SHEET]
+            return rows, period["A2"].value, period["B2"].value
+        return rows, None, None
     finally:
         workbook.close()
 
@@ -548,7 +574,7 @@ def _style_header(worksheet: Any) -> None:
         cell.alignment = Alignment(horizontal="center")
 
 
-def build_excel_template() -> bytes:
+def build_excel_template(*, campaign: bool = False) -> bytes:
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.title = "Подарунки"
@@ -562,6 +588,14 @@ def build_excel_template() -> bytes:
         worksheet.cell(row=row, column=1).number_format = "@"
         worksheet.cell(row=row, column=2).number_format = "@"
 
+    if campaign:
+        period = workbook.create_sheet(CAMPAIGN_PERIOD_SHEET)
+        period.append(["Дата й час початку", "Дата й час завершення"])
+        for column in ("A", "B"):
+            period.column_dimensions[column].width = 30
+            period[f"{column}2"].number_format = "dd.mm.yyyy hh:mm:ss"
+        _style_header(period)
+
     guide = workbook.create_sheet("Інструкція")
     guide.column_dimensions["A"].width = 105
     guide["A1"] = "Шаблон для призначення подарунків"
@@ -569,14 +603,17 @@ def build_excel_template() -> bytes:
     guide["A1"].fill = PatternFill("solid", fgColor="166534")
     guide.merge_cells("A1:B1")
     instructions = [
-        "Заповнюйте лист «Подарунки». Кожен рядок додає подарунок до основного товару (або всіх його варіацій з бази сопоставлень).",
+        "На аркуші «Подарунки» введіть артикул товару та один або кілька подарунків через крапку з комою. Приклад: GIFT-01; GIFT-02.",
         "В обох колонках можна вказувати article_for_display (артикул зі сайту), внутрішній article Хорошоп або артикул із бази сопоставлень.",
         "Сервіс знаходить внутрішні артикули в експорті каталогу та передає їх Хорошопу.",
-        "Наявні подарунки основного товару не стираються: додається лише новий зв'язок.",
+        "Наявні подарунки основного товару не стираються. Сервіс додає зв'язок для кожного вказаного подарунка.",
         "Для масового видалення вивантажте поточний список: у ньому є колонка «Видалити (Так)».",
     ]
+    if campaign:
+        instructions[-1] = "На аркуші «Період акції» заповніть рядок 2. Наприклад, 24.12.2026 09:00. Дати можна також задати у формі акції."
     for row, instruction in enumerate(instructions, start=3):
         guide.cell(row=row, column=1, value=instruction).alignment = Alignment(wrap_text=True, vertical="top")
+        guide.row_dimensions[row].height = 32
     output = io.BytesIO()
     workbook.save(output)
     workbook.close()

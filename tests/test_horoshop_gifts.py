@@ -5,6 +5,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
@@ -84,6 +85,43 @@ class HoroshopGiftsTests(unittest.TestCase):
         )
         self.assertEqual(rows[0], GiftRow("MAIN", "GIFT", 2))
         self.assertEqual(rows[1].action, "delete")
+
+    def test_excel_parses_gift_lists_and_keeps_row_and_action(self) -> None:
+        rows = parse_excel_gifts(self.excel_bytes([
+            ("MAIN", "001; 1, Gift\ngift", None),
+            ("MAIN", "OTHER; ANOTHER", "Так"),
+        ]))
+        self.assertEqual(rows, [
+            GiftRow("MAIN", "001", 1), GiftRow("MAIN", "1", 1), GiftRow("MAIN", "Gift", 1),
+            GiftRow("MAIN", "OTHER", 2, "delete"), GiftRow("MAIN", "ANOTHER", 2, "delete"),
+        ])
+
+    def test_manual_gift_list_is_imported_in_one_update_with_existing_gifts(self) -> None:
+        from starlette.requests import Request
+        import gifts_server
+
+        request = Request({"type": "http"})
+        request._json = {"primary_display": "MAIN", "gift_display": "001; 1\n001", "token": "test"}
+        catalog = CatalogIndex.from_raw([
+            {"article": "MAIN", "gifts": ["EXISTING"]},
+            {"article": "001"}, {"article": "1"}, {"article": "EXISTING"},
+        ])
+        calls = []
+
+        def import_products(products):
+            calls.append(products)
+            return {"status": "OK", "response": {"log": [{"article": "MAIN", "info": [{"code": 0}]}]}}
+
+        settings = SimpleNamespace(login="", password="", batch_size=50)
+        with (
+            patch.object(gifts_server, "catalog_for", return_value=(catalog, SimpleNamespace(import_products=import_products))),
+            patch.object(gifts_server, "get_settings", return_value=settings),
+            patch.object(gifts_server, "stored_mappings", side_effect=ArticleMappings.empty),
+        ):
+            result = asyncio.run(gifts_server.create_gift(request))
+
+        self.assertEqual(result["imported"], 2)
+        self.assertEqual(calls, [[{"article": "MAIN", "gifts": ["EXISTING", "001", "1"]}]])
 
     def test_catalog_resolves_display_and_internal_articles_and_preserves_gifts(self) -> None:
         catalog = CatalogIndex.from_raw(

@@ -40,7 +40,9 @@ from horoshop_gifts import (
     parse_article_mappings,
     parse_excel_gifts,
     prepare_plan,
+    read_gifts_workbook,
     save_article_mappings,
+    split_gift_articles,
 )
 from images_feed import images_feed
 from campaign_manager import (
@@ -324,7 +326,7 @@ def execute_rows(
     mappings: ArticleMappings | None = None,
 ) -> dict[str, Any]:
     runtime_settings = get_settings()
-    catalog, client = catalog_for(credentials)
+    catalog, client = catalog_for(credentials, force_refresh=True)
     plan = prepare_plan(rows, catalog, normalize_articles=normalize_articles, mappings=mappings)
     grouped: dict[str, list[GiftPlan]] = {}
     for item in plan:
@@ -561,12 +563,13 @@ def index(request: Request) -> Response:
 
 
 @app.get("/api/template")
-def download_template() -> Response:
+def download_template(campaign: bool = False) -> Response:
+    filename = "horoshop_campaign_template.xlsx" if campaign else "horoshop_gifts_template.xlsx"
     return Response(
-        content=build_excel_template(),
+        content=build_excel_template(campaign=campaign),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": 'attachment; filename="horoshop_gifts_template.xlsx"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
     )
@@ -669,11 +672,13 @@ async def create_gift(request: Request) -> dict[str, Any]:
     try:
         data = await request.json()
         credentials = credentials_from_json(data)
-        row = GiftRow(normalize(data.get("primary_display")), normalize(data.get("gift_display")), 1)
-        if not row.primary_display or not row.gift_display:
-            raise HoroshopGiftsError("Вкажіть артикул основного товару та подарунка.")
+        primary = normalize(data.get("primary_display"))
+        gifts = split_gift_articles(data.get("gift_display"))
+        if not primary or not gifts:
+            raise HoroshopGiftsError("Вкажіть артикул основного товару та хоча б один артикул подарунка.")
+        rows = [GiftRow(primary, gift, index) for index, gift in enumerate(gifts, start=1)]
         normalize_articles = parse_bool(data.get("normalize_articles"), True)
-        return await asyncio.to_thread(execute_rows, [row], credentials, normalize_articles, stored_mappings())
+        return await asyncio.to_thread(execute_rows, rows, credentials, normalize_articles, stored_mappings())
     except (HoroshopGiftsError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -843,54 +848,72 @@ def verify_campaign_endpoint(campaign_id: str) -> dict[str, Any]:
     return {"items": items, "present_count": sum(item["present"] for item in items)}
 
 
+async def campaign_input(request: Request) -> tuple[Any, list[dict[str, str]], Any, Any]:
+    if "multipart/form-data" not in request.headers.get("content-type", ""):
+        body = await request.json()
+        raw_rows = body.get("raw_rows", [])
+        if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
+            raise HTTPException(status_code=400, detail="Передайте список зв'язків товарів і подарунків.")
+        rows = [
+            {"primary": normalize(row.get("primary")), "gift": gift}
+            for row in raw_rows
+            for gift in split_gift_articles(row.get("gift"))
+        ]
+        return body, rows, body.get("start_at"), body.get("end_at")
+
+    form = await request.form()
+    raw_rows = []
+    excel_start = excel_end = None
+    uploaded = form.get("file")
+    if uploaded is not None and hasattr(uploaded, "read") and normalize(getattr(uploaded, "filename", "")):
+        contents = await uploaded.read()
+        if not contents:
+            raise HTTPException(status_code=400, detail="Завантажений Excel-файл порожній.")
+        try:
+            gift_rows, excel_start, excel_end = await asyncio.to_thread(read_gifts_workbook, contents)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        raw_rows.extend({"primary": row.primary_display, "gift": row.gift_display} for row in gift_rows)
+
+    for number, line in enumerate(normalize(form.get("pairs_text")).splitlines(), start=1):
+        if not line.strip():
+            continue
+        parts = re.split(r"[;\t,]", line, maxsplit=1)
+        primary = parts[0].strip()
+        gifts = split_gift_articles(parts[1]) if len(parts) == 2 else []
+        if not primary or not gifts:
+            raise HTTPException(status_code=400, detail=f"Рядок {number}: вкажіть артикул товару та подарунки.")
+        raw_rows.extend({"primary": primary, "gift": gift} for gift in gifts)
+
+    return form, raw_rows, normalize(form.get("start_at")) or excel_start, normalize(form.get("end_at")) or excel_end
+
+
+def campaign_period(start: Any, end: Any) -> tuple[datetime.datetime | None, datetime.datetime | None]:
+    try:
+        start_dt = parse_datetime(start) if normalize(start) else None
+        end_dt = parse_datetime(end) if normalize(end) else None
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if start_dt is not None and end_dt is not None and end_dt <= start_dt:
+        raise HTTPException(status_code=400, detail="Дата завершення має бути пізнішою за дату початку.")
+    return start_dt, end_dt
+
+
 @app.post("/api/campaigns/preview")
 async def preview_campaign_endpoint(request: Request) -> dict[str, Any]:
-    raw_rows = []
-    normalize_articles = True
-    use_mappings = True
-
-    c_login = ""
-    c_password = ""
-    c_token = ""
-
-    content_type = request.headers.get("content-type", "")
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        normalize_articles = parse_bool(form.get("normalize_articles"), True)
-        use_mappings = parse_bool(form.get("use_mappings"), True)
-        c_login = normalize(form.get("login"))
-        c_password = form.get("password") or ""
-        c_token = normalize(form.get("token"))
-        uploaded = form.get("file")
-        if uploaded is not None and hasattr(uploaded, "read") and normalize(getattr(uploaded, "filename", "")):
-            contents = await uploaded.read()
-            if not contents:
-                raise HTTPException(status_code=400, detail="Завантажений Excel-файл порожній.")
-            gift_rows = parse_excel_gifts(contents)
-            raw_rows = [{"primary": r.primary_display, "gift": r.gift_display} for r in gift_rows]
-        pairs_text = normalize(form.get("pairs_text"))
-        if pairs_text:
-            for line in pairs_text.splitlines():
-                parts = [p.strip() for p in re.split(r"[;\t,]", line) if p.strip()]
-                if len(parts) >= 2:
-                    raw_rows.append({"primary": parts[0], "gift": parts[1]})
-    else:
-        body = await request.json()
-        normalize_articles = parse_bool(body.get("normalize_articles"), True)
-        use_mappings = parse_bool(body.get("use_mappings"), True)
-        c_login = normalize(body.get("login"))
-        c_password = body.get("password") or ""
-        c_token = normalize(body.get("token"))
-        raw_rows = body.get("raw_rows", [])
+    fields, raw_rows, start, end = await campaign_input(request)
+    start_dt, end_dt = campaign_period(start, end)
+    normalize_articles = parse_bool(fields.get("normalize_articles"), True)
+    use_mappings = parse_bool(fields.get("use_mappings"), True)
 
     if not raw_rows:
         raise HTTPException(status_code=400, detail="Не вказано жодного зв'язку товарів і подарунків.")
 
     runtime_settings = get_settings()
     credentials = Credentials(
-        login=c_login or runtime_settings.login,
-        password=c_password or runtime_settings.password,
-        token=c_token,
+        login=normalize(fields.get("login")) or runtime_settings.login,
+        password=fields.get("password") or runtime_settings.password,
+        token=normalize(fields.get("token")),
     )
     try:
         catalog, _ = await asyncio.to_thread(catalog_for, credentials)
@@ -917,86 +940,34 @@ async def preview_campaign_endpoint(request: Request) -> dict[str, Any]:
         "total_pairs": len(plans),
         "ready_count": len(ready_items),
         "error_count": len(error_items),
+        "start_at": start_dt.isoformat() if start_dt else None,
+        "end_at": end_dt.isoformat() if end_dt else None,
     }
 
 
 @app.post("/api/campaigns/create")
 async def create_campaign_endpoint(request: Request) -> dict[str, Any]:
-    raw_rows = []
-    name = ""
-    start_at_raw = ""
-    end_at_raw = ""
-    normalize_articles = True
-    use_mappings = True
-    activate_now = False
-    c_login = ""
-    c_password = ""
-    c_token = ""
-
-    content_type = request.headers.get("content-type", "")
-    if "multipart/form-data" in content_type:
-        form = await request.form()
-        name = normalize(form.get("name"))
-        start_at_raw = normalize(form.get("start_at"))
-        end_at_raw = normalize(form.get("end_at"))
-        normalize_articles = parse_bool(form.get("normalize_articles"), True)
-        use_mappings = parse_bool(form.get("use_mappings"), True)
-        activate_now = parse_bool(form.get("activate_now"), False)
-        c_login = normalize(form.get("login"))
-        c_password = form.get("password") or ""
-        c_token = normalize(form.get("token"))
-
-        uploaded = form.get("file")
-        if uploaded is not None and hasattr(uploaded, "read") and normalize(getattr(uploaded, "filename", "")):
-            contents = await uploaded.read()
-            if not contents:
-                raise HTTPException(status_code=400, detail="Завантажений Excel-файл порожній.")
-            gift_rows = parse_excel_gifts(contents)
-            raw_rows = [{"primary": r.primary_display, "gift": r.gift_display} for r in gift_rows]
-
-        pairs_text = normalize(form.get("pairs_text"))
-        if pairs_text:
-            for line in pairs_text.splitlines():
-                parts = [p.strip() for p in re.split(r"[;\t,]", line) if p.strip()]
-                if len(parts) >= 2:
-                    raw_rows.append({"primary": parts[0], "gift": parts[1]})
-    else:
-        body = await request.json()
-        name = normalize(body.get("name"))
-        start_at_raw = normalize(body.get("start_at"))
-        end_at_raw = normalize(body.get("end_at"))
-        normalize_articles = parse_bool(body.get("normalize_articles"), True)
-        use_mappings = parse_bool(body.get("use_mappings"), True)
-        activate_now = parse_bool(body.get("activate_now"), False)
-        c_login = normalize(body.get("login"))
-        c_password = body.get("password") or ""
-        c_token = normalize(body.get("token"))
-        raw_rows = body.get("raw_rows", [])
-
+    fields, raw_rows, start, end = await campaign_input(request)
+    name = normalize(fields.get("name"))
     if not name:
         raise HTTPException(status_code=400, detail="Вкажіть назву акції.")
-    if not start_at_raw:
-        raise HTTPException(status_code=400, detail="Вкажіть дату та час початку акції.")
-    if not end_at_raw:
-        raise HTTPException(status_code=400, detail="Вкажіть дату та час завершення акції.")
-
-    try:
-        start_dt = parse_datetime(start_at_raw)
-        end_dt = parse_datetime(end_at_raw)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    if end_dt <= start_dt:
-        raise HTTPException(status_code=400, detail="Дата завершення має бути пізнішою за дату початку.")
+    start_dt, end_dt = campaign_period(start, end)
+    if start_dt is None:
+        raise HTTPException(status_code=400, detail="Вкажіть дату та час початку у формі або на аркуші «Період акції».")
+    if end_dt is None:
+        raise HTTPException(status_code=400, detail="Вкажіть дату та час завершення у формі або на аркуші «Період акції».")
 
     if not raw_rows:
         raise HTTPException(status_code=400, detail="Додайте хоча б один зв'язок товару й подарунка (Excel або вручну).")
 
+    normalize_articles = parse_bool(fields.get("normalize_articles"), True)
+    use_mappings = parse_bool(fields.get("use_mappings"), True)
+    activate_now = parse_bool(fields.get("activate_now"), False)
     runtime_settings = get_settings()
     credentials = Credentials(
-        login=c_login or runtime_settings.login,
-        password=c_password or runtime_settings.password,
-        token=c_token,
+        login=normalize(fields.get("login")) or runtime_settings.login,
+        password=fields.get("password") or runtime_settings.password,
+        token=normalize(fields.get("token")),
     )
     try:
         catalog, _ = await asyncio.to_thread(catalog_for, credentials)
