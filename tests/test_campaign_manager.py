@@ -134,8 +134,10 @@ class CampaignManagerTests(unittest.TestCase):
     def test_activation_records_only_confirmed_pairs(self):
         with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
             storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            start = datetime.datetime.now() - datetime.timedelta(hours=1)
+            end = start + datetime.timedelta(days=1)
             campaign = ScheduledCampaign(
-                id="activation", name="Activation", start_at="2026-11-20 00:00", end_at="2026-11-25 00:00",
+                id="activation", name="Activation", start_at=format_iso_dt(start), end_at=format_iso_dt(end),
                 raw_rows=[{"primary": article, "gift": "G1"} for article in ("P1", "P2", "P3")],
             )
             storage.save(campaign)
@@ -143,7 +145,7 @@ class CampaignManagerTests(unittest.TestCase):
                 storage, lambda: SimpleNamespace(login="test", password="test", batch_size=50), ArticleMappings.empty,
             )
             client = client_factory.return_value
-            client.export_catalog.return_value = [{"article": article} for article in ("P1", "P2", "P3", "G1")]
+            client.export_campaign_catalog.return_value = [{"article": article} for article in ("P1", "P2", "P3", "G1")]
             client.import_products.return_value = {"status": "OK", "response": {"log": []}}
 
             self.assertFalse(scheduler.activate_campaign(campaign.id)[0])
@@ -164,7 +166,95 @@ class CampaignManagerTests(unittest.TestCase):
             self.assertIn("2 товарів", message)
             self.assertEqual(applied.logs[0]["level"], "warning")
             self.assertIn("P2: Rejected", [entry["message"] for entry in applied.logs])
-            client.export_catalog.assert_called_with(force_refresh=True)
+            client.export_campaign_catalog.assert_called_with(fresh=False)
+
+    def test_catalog_groups_are_frozen_when_campaign_starts(self):
+        source = CatalogIndex.from_raw([
+            {"article": "P1", "article_for_display": "001", "parent": {"id": 8, "value": "Іграшки/Набори"}},
+            {"article": "P2", "alt_parent": [{"id": 8, "value": "Іграшки/Набори"}]},
+            {"article": "G1", "brand": {"id": 50, "value": {"ua": "Бренд", "ru": "Brand"}}},
+            {"article": "G2", "brand": {"id": 50, "value": {"ua": "Бренд"}}},
+        ])
+        plans = calculate_campaign_plan([
+            {"primary": "category:Іграшки\\Набори", "gift": "brand:бренд"},
+            {"primary": "additional-category:8", "gift": "brand:50"},
+        ], source)
+        expected = {(p, g) for p in ("P1", "P2") for g in ("G1", "G2")}
+        self.assertEqual({(p.primary_article, p.gift_article) for p in plans if p.ready}, expected)
+        self.assertEqual(len(plans), 4)
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            now = datetime.datetime.now()
+            campaign = ScheduledCampaign(
+                id="frozen", name="Frozen", start_at=format_iso_dt(now),
+                end_at=format_iso_dt(now + datetime.timedelta(days=1)), frozen_plan=True, fresh_export=True,
+                raw_rows=[{"primary": "category:8", "gift": "brand:50"}],
+                resolved_plans=[{
+                    "primary_article": p.primary_article, "gift_article": p.gift_article,
+                    "primary_display": p.primary_display, "gift_display": p.gift_display, "status": "ready",
+                } for p in plans],
+            )
+            storage.save(campaign)
+            client = client_factory.return_value
+            client.export_campaign_catalog.return_value = [
+                {"article": "P1"}, {"article": "P2"}, {"article": "NEW", "parent": {"id": 8}},
+                {"article": "G1"}, {"article": "G2"}, {"article": "G3", "brand": {"id": 50}},
+            ]
+            client.import_products.return_value = {
+                "status": "OK", "response": {"log": [{"article": p} for p in ("P1", "P2")]},
+            }
+            scheduler = CampaignScheduler(storage, lambda: SimpleNamespace(login="", password="", batch_size=50), ArticleMappings.empty)
+            self.assertTrue(scheduler.activate_campaign(campaign.id)[0])
+            client.export_campaign_catalog.assert_called_once_with(fresh=True)
+            self.assertEqual(
+                {(item["primary_article"], item["gift_article"]) for item in storage.get(campaign.id).applied_items}, expected,
+            )
+
+    def test_individual_deadline_and_cancellation_preserve_other_gifts(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            now = datetime.datetime.now().replace(microsecond=0)
+            start, end = format_iso_dt(now - datetime.timedelta(days=1)), format_iso_dt(now + datetime.timedelta(days=1))
+            campaign = ScheduledCampaign(id="a", name="A", start_at=start, end_at=end, status="active", applied_items=[
+                {"primary_article": "P1", "gift_article": "KEEP", "preexisting": True},
+                {"primary_article": "P1", "gift_article": "SHARED"},
+                {"primary_article": "P1", "gift_article": "GIFT"},
+                {"primary_article": "P2", "gift_article": "GIFT"},
+            ])
+            storage.save(campaign)
+            storage.save(ScheduledCampaign(id="b", name="B", start_at=start, end_at=end, status="active", applied_items=[
+                {"primary_article": "P1", "gift_article": "SHARED"},
+            ]))
+            scheduler = CampaignScheduler(storage, lambda: SimpleNamespace(login="", password="", batch_size=50), ArticleMappings.empty)
+            individual_end = now + datetime.timedelta(days=5)
+            whole_end = now + datetime.timedelta(days=3)
+            self.assertTrue(scheduler.extend_campaign("a", individual_end, "P2")[0])
+            self.assertTrue(scheduler.extend_campaign("a", whole_end)[0])
+            self.assertEqual(storage.get("a").end_for("P1"), whole_end)
+            self.assertEqual(storage.get("a").end_for("P2"), individual_end)
+
+            client = client_factory.return_value
+            client.export_products.return_value = [{"article": "P1", "gifts": ["KEEP", "SHARED", "GIFT"]}]
+            client.import_products.return_value = {"status": "OK", "response": {"log": [{"article": "P1"}]}}
+            self.assertTrue(scheduler.cancel_campaign("a", article="P1")[0])
+            client.export_products.assert_called_once_with(["P1"])
+            client.import_products.assert_called_once_with([{"article": "P1", "gifts": ["KEEP", "SHARED"]}])
+            left = storage.get("a")
+            self.assertEqual(left.article_states, {"P1": "cancelled"})
+            self.assertEqual(left.open_articles(), {"P2"})
+            self.assertEqual(left.status, "active")
+
+            left.article_end_at["P2"] = format_iso_dt(now - datetime.timedelta(seconds=5))
+            storage.save(left)
+            client.export_products.return_value = [{"article": "P2", "gifts": ["GIFT"]}]
+            client.import_products.return_value = {"status": "OK", "response": {"log": []}}
+            scheduler.tick()
+            self.assertEqual(storage.get("a").open_articles(), {"P2"})
+            self.assertIsNotNone(storage.get("a").cleanup_retry_at)
+            client.import_products.return_value["response"]["log"] = [{"article": "P2"}]
+            self.assertTrue(scheduler.complete_campaign("a")[0])
+            self.assertEqual(storage.get("a").status, "completed")
 
     def test_verification_reads_fresh_catalog_without_changing_campaign(self):
         import gifts_server
@@ -216,7 +306,7 @@ class CampaignManagerTests(unittest.TestCase):
         catalog = CatalogIndex([CatalogProduct(article, article, ()) for article in ("0007", "001", "1", "G3", "G4")])
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(gifts_server, "catalog_for", return_value=(catalog, None)),
+            patch.object(gifts_server, "campaign_catalog_for", return_value=catalog),
             patch.object(gifts_server, "campaign_storage", new_callable=lambda: CampaignStorage(Path(tmpdir) / "campaigns.json")),
         ):
             preview = asyncio.run(gifts_server.preview_campaign_endpoint(request()))
@@ -237,17 +327,17 @@ class CampaignManagerTests(unittest.TestCase):
         from starlette.requests import Request
         import gifts_server
 
-        # Mock catalog_for so network is not touched
+        # Use a local catalog for campaign generation.
         mock_cat = CatalogIndex([CatalogProduct(article, f"{article}-DISP", ()) for article in ("P1", "G1", "G2")])
-        orig_cat_func = gifts_server.catalog_for
-        gifts_server.catalog_for = lambda creds: (mock_cat, None)
+        orig_cat_func = gifts_server.campaign_catalog_for
+        gifts_server.campaign_catalog_for = lambda creds, *, fresh: mock_cat
 
         async def run_flow():
             scope = {"type": "http", "headers": [(b"content-type", b"application/json")]}
             body = {
                 "name": "Новорічна акція",
-                "start_at": "2026-12-25 00:00",
-                "end_at": "2027-01-10 23:59",
+                "start_at": format_iso_dt(datetime.datetime.now() + datetime.timedelta(days=1)),
+                "end_at": format_iso_dt(datetime.datetime.now() + datetime.timedelta(days=2)),
                 "raw_rows": [{"primary": "P1", "gift": ["G1", "G2"]}],
                 "normalize_articles": True,
                 "use_mappings": False,
@@ -293,7 +383,7 @@ class CampaignManagerTests(unittest.TestCase):
         try:
             asyncio.run(run_flow())
         finally:
-            gifts_server.catalog_for = orig_cat_func
+            gifts_server.campaign_catalog_for = orig_cat_func
 
 
 if __name__ == "__main__":

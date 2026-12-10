@@ -54,6 +54,7 @@ class ExportHubBridge:
         fields: Optional[list[str]] = None,
         trigger: str = "auto",
         allow_stale_on_error: bool = False,
+        cache_only: bool = False,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         if not self.enabled:
             raise ExportHubUnavailableError("ExportHub вимкнено в конфігурації.")
@@ -71,7 +72,7 @@ class ExportHubBridge:
         if allow_stale_on_error:
             params["allow_stale_on_error"] = "true"
 
-        url = f"{self.hub_url}/api/catalog"
+        url = f"{self.hub_url}/api/catalog" + ("/cached" if cache_only else "")
         try:
             resp = requests.get(url, params=params, timeout=self.timeout_seconds)
             if resp.status_code != 200:

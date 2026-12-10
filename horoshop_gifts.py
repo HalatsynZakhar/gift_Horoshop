@@ -19,6 +19,8 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 DEFAULT_EXPORT_LIMIT = 500
 CAMPAIGN_PERIOD_SHEET = "Період акції"
+CATALOG_FIELDS = ["article", "article_for_display", "gifts", "brand", "parent", "alt_parent"]
+GROUP_SELECTORS = {"brand", "category", "main-category", "additional-category"}
 PUBLIC_LOG_PATH_JSON_PATTERN = re.compile(r'("public_log_path"\s*:\s*")(?P<value>[^"]*)(")')
 MAPPING_HEADER_MARKERS = (
     "артикул",
@@ -80,6 +82,9 @@ class CatalogProduct:
     article: str
     article_for_display: str
     gifts: tuple[Any, ...]
+    brands: tuple[str, ...] = ()
+    main_categories: tuple[str, ...] = ()
+    additional_categories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -520,6 +525,15 @@ def split_gift_articles(value: Any) -> list[str]:
     return list(articles.values())
 
 
+def gift_rows_for_selection(primary: Any, gift: Any, row_number: int, action: str = "upsert") -> list[GiftRow]:
+    gifts = split_gift_articles(gift)
+    return [
+        GiftRow(p, g, row_number, action)
+        for p in split_gift_articles(primary)
+        for g in gifts
+    ]
+
+
 def parse_excel_gifts(data: bytes) -> list[GiftRow]:
     rows, _, _ = read_gifts_workbook(data)
     return rows
@@ -541,19 +555,17 @@ def read_gifts_workbook(data: bytes) -> tuple[list[GiftRow], str | date | dateti
             primary = normalize(row[0] if len(row) > 0 else "")
             if primary.casefold() in headers:
                 continue
-            gifts = split_gift_articles(row[1] if len(row) > 1 else "")
             try:
                 action = parse_action(row[2] if len(row) > 2 else "")
-                if not primary:
-                    raise ValueError("вкажіть артикул основного товару.")
-                if not gifts:
-                    raise ValueError("вкажіть артикул подарунка.")
-                for gift in gifts:
-                    key = (primary.casefold(), gift.casefold())
+                pairs = gift_rows_for_selection(primary, row[1] if len(row) > 1 else "", row_number, action)
+                if not pairs:
+                    raise ValueError("вкажіть основні товари та подарунки.")
+                for pair in pairs:
+                    key = (pair.primary_display.casefold(), pair.gift_display.casefold())
                     if key in seen:
-                        raise ValueError(f"зв'язок товару з подарунком «{gift}» повторюється.")
+                        raise ValueError(f"зв'язок «{pair.primary_display} → {pair.gift_display}» повторюється.")
                     seen.add(key)
-                    rows.append(GiftRow(primary, gift, row_number, action))
+                    rows.append(pair)
             except ValueError as error:
                 raise ValueError(f"Рядок {row_number}: {error}") from error
         if not rows:
@@ -608,9 +620,10 @@ def build_excel_template(*, campaign: bool = False) -> bytes:
         "Сервіс знаходить внутрішні артикули в експорті каталогу та передає їх Хорошопу.",
         "Наявні подарунки основного товару не стираються. Сервіс додає зв'язок для кожного вказаного подарунка.",
         "Для масового видалення вивантажте поточний список: у ньому є колонка «Видалити (Так)».",
+        "В обох стовпцях можна вказувати списки та групи. Приклади: brand:LEGO; category:123; main-category:123; additional-category:123.",
     ]
     if campaign:
-        instructions[-1] = "На аркуші «Період акції» заповніть рядок 2. Наприклад, 24.12.2026 09:00. Дати можна також задати у формі акції."
+        instructions[-2] = "На аркуші «Період акції» заповніть рядок 2. Дати можна також задати у формі акції."
     for row, instruction in enumerate(instructions, start=3):
         guide.cell(row=row, column=1, value=instruction).alignment = Alignment(wrap_text=True, vertical="top")
         guide.row_dimensions[row].height = 32
@@ -823,6 +836,19 @@ def gift_article(value: Any) -> str:
     return normalize(value)
 
 
+def catalog_labels(value: Any) -> tuple[str, ...]:
+    if isinstance(value, dict):
+        return tuple(label for key in ("id", "value", "ua", "ru", "uk", "en") for label in catalog_labels(value.get(key)))
+    if isinstance(value, list):
+        return tuple(label for entry in value for label in catalog_labels(entry))
+    label = normalize(value)
+    return (label,) if label and label != "0" else ()
+
+
+def category_key(value: str) -> str:
+    return "/".join(part.strip().casefold() for part in re.split(r"[\\/]", value) if part.strip())
+
+
 class CatalogIndex:
     def __init__(self, products: list[CatalogProduct]) -> None:
         self.products = products
@@ -856,9 +882,37 @@ class CatalogIndex:
                     article=article,
                     article_for_display=normalize(raw.get("article_for_display")),
                     gifts=tuple(gifts) if isinstance(gifts, list) else (),
+                    brands=catalog_labels(raw.get("brand")),
+                    main_categories=catalog_labels(raw.get("parent")),
+                    additional_categories=catalog_labels(raw.get("alt_parent")),
                 )
             )
         return cls(products)
+
+    def group(self, kind: str, value: str) -> tuple[list[CatalogProduct], str]:
+        key = value.casefold() if kind == "brand" else category_key(value)
+        exact: dict[str, CatalogProduct] = {}
+        paths: dict[str, dict[str, CatalogProduct]] = {}
+        for product in self.products:
+            if kind == "brand":
+                aliases = (brand.casefold() for brand in product.brands)
+            else:
+                labels = product.main_categories if kind != "additional-category" else ()
+                if kind != "main-category":
+                    labels += product.additional_categories
+                aliases = (category_key(label) for label in labels)
+            for alias in aliases:
+                if key == alias:
+                    exact[product.article] = product
+                elif kind != "brand" and alias.rsplit("/", 1)[-1] == key:
+                    paths.setdefault(alias, {})[product.article] = product
+        if exact:
+            return list(exact.values()), ""
+        if len(paths) == 1:
+            return list(next(iter(paths.values())).values()), ""
+        if paths:
+            return [], f"Категорія «{value}» має кілька збігів. Вкажіть ID або повний шлях."
+        return [], f"Для «{kind}:{value}» у каталозі немає товарів."
 
     def resolve(self, value: str, use_normalized: bool = False) -> tuple[CatalogProduct | None, str]:
         display_exact = list({item.article: item for item in self.by_display.get(value, [])}.values())
@@ -939,6 +993,11 @@ def _resolve_targets(
     normalize_articles: bool,
     mappings: ArticleMappings,
 ) -> tuple[list[CatalogProduct], str, bool]:
+    kind, _, value = raw_value.partition(":")
+    kind = kind.strip().casefold()
+    if kind in GROUP_SELECTORS:
+        products, error = catalog.group(kind, value.strip())
+        return products, error, True
     targets = mappings.rule_targets(raw_value, normalize_articles)
     mapped = len(targets) > 1 or (len(targets) == 1 and targets[0] != raw_value)
     products: dict[str, CatalogProduct] = {}
@@ -972,15 +1031,22 @@ def prepare_plan(
     catalog: CatalogIndex,
     normalize_articles: bool = False,
     mappings: ArticleMappings | None = None,
+    *,
+    include_gift_lists: bool = True,
 ) -> list[GiftPlan]:
     active_mappings = mappings or ArticleMappings.empty()
     plan: list[GiftPlan] = []
     seen_pairs: set[tuple[str, str, str]] = set()
+    existing_by_primary: dict[str, tuple[str, ...]] = {}
+    resolved: dict[str, tuple[list[CatalogProduct], str, bool]] = {}
+
+    def targets(value: str) -> tuple[list[CatalogProduct], str, bool]:
+        if value not in resolved:
+            resolved[value] = _resolve_targets(value, catalog, normalize_articles, active_mappings)
+        return resolved[value]
 
     for row in rows:
-        primaries, primary_error, primary_mapped = _resolve_targets(
-            row.primary_display, catalog, normalize_articles, active_mappings
-        )
+        primaries, primary_error, primary_mapped = targets(row.primary_display)
         if primary_error:
             plan.append(
                 GiftPlan(
@@ -997,9 +1063,7 @@ def prepare_plan(
             )
             continue
 
-        gifts, gift_error, gift_mapped = _resolve_targets(
-            row.gift_display, catalog, normalize_articles, active_mappings
-        )
+        gifts, gift_error, gift_mapped = targets(row.gift_display)
         if gift_error:
             single_primary_article = primaries[0].article if len(primaries) == 1 else ""
             plan.append(
@@ -1041,7 +1105,9 @@ def prepare_plan(
                     if multi_expanded
                     else row.gift_display
                 )
-                existing_display = _format_gift_list(primary.gifts, catalog)
+                if include_gift_lists and primary.article not in existing_by_primary:
+                    existing_by_primary[primary.article] = _format_gift_list(primary.gifts, catalog)
+                existing_display = existing_by_primary.get(primary.article, ())
                 row_plans.append(
                     GiftPlan(
                         primary_display=primary_disp,
@@ -1077,6 +1143,9 @@ def prepare_plan(
         else:
             plan.extend(row_plans)
 
+    if not include_gift_lists:
+        return plan
+
     grouped_ready: dict[str, list[GiftPlan]] = {}
     for item in plan:
         if item.ready:
@@ -1098,24 +1167,32 @@ def prepare_plan(
 
 
 def mutate_gifts(existing: tuple[Any, ...], plans: list[GiftPlan]) -> tuple[list[Any], dict[tuple[str, str], str]]:
-    gifts = list(existing)
+    gifts = dict(enumerate(existing))
+    positions_by_article: dict[str, list[int]] = {}
+    for index, value in gifts.items():
+        positions_by_article.setdefault(gift_article(value).casefold(), []).append(index)
+    next_position = len(gifts)
     messages: dict[tuple[str, str], str] = {}
     for plan in plans:
         key = plan.gift_article.casefold()
-        positions = [index for index, value in enumerate(gifts) if gift_article(value).casefold() == key]
+        positions = positions_by_article.get(key)
         row_key = (plan.primary_article, plan.gift_article)
         if plan.action == "delete":
             if positions:
-                gifts = [value for value in gifts if gift_article(value).casefold() != key]
+                for index in positions:
+                    del gifts[index]
+                del positions_by_article[key]
                 messages[row_key] = "Подарунок буде видалено."
             else:
                 messages[row_key] = "Цей подарунок не був призначений товару."
         elif positions:
             messages[row_key] = "Подарунок уже призначений товару."
         else:
-            gifts.append(plan.gift_article)
+            gifts[next_position] = plan.gift_article
+            positions_by_article[key] = [next_position]
+            next_position += 1
             messages[row_key] = "Подарунок буде додано."
-    return gifts, messages
+    return list(gifts.values()), messages
 
 
 class HoroshopClient:
@@ -1167,7 +1244,7 @@ class HoroshopClient:
                     export_type="light",
                     max_age_seconds=None if force_refresh else 3600,
                     force=force_refresh,
-                    fields=["article", "article_for_display", "gifts"],
+                    fields=CATALOG_FIELDS,
                     trigger="manual" if force_refresh else "auto",
                 )
                 return [item for item in prods if isinstance(item, dict)]
@@ -1175,6 +1252,22 @@ class HoroshopClient:
                 bridge.notify_fallback(reason=str(exc), export_type="light")
         except ImportError:
             pass
+        return self._export_direct()
+
+    def export_campaign_catalog(self, *, fresh: bool = False) -> list[dict[str, Any]]:
+        if fresh:
+            return self._export_direct()
+        from exporthub_bridge import ExportHubBridge, ExportHubUnavailableError
+
+        try:
+            products, _ = ExportHubBridge(client_name="gift_Horoshop").fetch_catalog(
+                fields=CATALOG_FIELDS, cache_only=True, max_age_seconds=None,
+            )
+        except ExportHubUnavailableError as error:
+            raise HoroshopGiftsError(f"Збережений експорт Хаба недоступний: {error}") from error
+        return products
+
+    def _export_direct(self, articles: list[str] | None = None) -> list[dict[str, Any]]:
         offset = 0
         products: list[dict[str, Any]] = []
         while True:
@@ -1184,7 +1277,8 @@ class HoroshopClient:
                     "token": self.token(),
                     "offset": offset,
                     "limit": DEFAULT_EXPORT_LIMIT,
-                    "includedParams": ["article_for_display", "gifts"],
+                    "includedParams": CATALOG_FIELDS[1:],
+                    **({"expr": {"article": articles}} if articles else {}),
                 },
             )
             nested = response.get("response")
@@ -1192,9 +1286,16 @@ class HoroshopClient:
             if not isinstance(page, list):
                 raise HoroshopGiftsError("Експорт каталогу не містить товарів.")
             products.extend(item for item in page if isinstance(item, dict))
-            if len(page) < DEFAULT_EXPORT_LIMIT:
+            if len(page) < DEFAULT_EXPORT_LIMIT or (articles and len(products) >= len(articles)):
                 return products
             offset += DEFAULT_EXPORT_LIMIT
+
+    def export_products(self, articles: list[str]) -> list[dict[str, Any]]:
+        return [
+            product
+            for start in range(0, len(articles), DEFAULT_EXPORT_LIMIT)
+            for product in self._export_direct(articles[start : start + DEFAULT_EXPORT_LIMIT])
+        ]
 
     def import_products(self, products: list[dict[str, Any]]) -> dict[str, Any]:
         if not products:

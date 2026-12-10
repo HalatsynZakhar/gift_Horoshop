@@ -13,9 +13,11 @@ from openpyxl import Workbook, load_workbook
 from horoshop_gifts import (
     ArticleMappings,
     CatalogIndex,
+    Credentials,
     GiftAssociation,
     GiftPlan,
     GiftRow,
+    HoroshopClient,
     build_excel_template,
     build_failed_excel,
     build_mappings_excel,
@@ -88,13 +90,28 @@ class HoroshopGiftsTests(unittest.TestCase):
 
     def test_excel_parses_gift_lists_and_keeps_row_and_action(self) -> None:
         rows = parse_excel_gifts(self.excel_bytes([
-            ("MAIN", "001; 1, Gift\ngift", None),
+            ("MAIN; MAIN-2", "001; 1, Gift\ngift", None),
             ("MAIN", "OTHER; ANOTHER", "Так"),
         ]))
         self.assertEqual(rows, [
             GiftRow("MAIN", "001", 1), GiftRow("MAIN", "1", 1), GiftRow("MAIN", "Gift", 1),
+            GiftRow("MAIN-2", "001", 1), GiftRow("MAIN-2", "1", 1), GiftRow("MAIN-2", "Gift", 1),
             GiftRow("MAIN", "OTHER", 2, "delete"), GiftRow("MAIN", "ANOTHER", 2, "delete"),
         ])
+
+    def test_campaign_catalog_uses_only_cached_hub_or_direct_export(self) -> None:
+        settings = SimpleNamespace(domain="https://store.example", request_timeout_seconds=3)
+        client = HoroshopClient(settings, Credentials(token="test"))
+        with (
+            patch("exporthub_bridge.ExportHubBridge.fetch_catalog", return_value=([{"article": "HUB"}], {})) as hub,
+            patch.object(client, "_post", return_value={"response": {"products": [{"article": "DIRECT"}]}}) as direct,
+        ):
+            self.assertEqual(client.export_campaign_catalog(), [{"article": "HUB"}])
+            self.assertTrue(hub.call_args.kwargs["cache_only"])
+            direct.assert_not_called()
+            self.assertEqual(client.export_campaign_catalog(fresh=True), [{"article": "DIRECT"}])
+            self.assertEqual(hub.call_count, 1)
+            self.assertIn("alt_parent", direct.call_args.args[1]["includedParams"])
 
     def test_manual_gift_list_is_imported_in_one_update_with_existing_gifts(self) -> None:
         from starlette.requests import Request
