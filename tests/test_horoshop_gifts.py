@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from openpyxl import Workbook, load_workbook
 
@@ -149,7 +149,9 @@ class HoroshopGiftsTests(unittest.TestCase):
 
         settings = SimpleNamespace(login="", password="", batch_size=50)
         with (
-            patch.object(gifts_server, "catalog_for", return_value=(catalog, SimpleNamespace(import_products=import_products))),
+            patch.object(gifts_server, "catalog_for", return_value=(catalog, SimpleNamespace(
+                import_products=import_products, export_products=lambda articles: [{"article": "MAIN", "gifts": ["EXISTING"]}],
+            ))),
             patch.object(gifts_server, "get_settings", return_value=settings),
             patch.object(gifts_server, "stored_mappings", side_effect=ArticleMappings.empty),
         ):
@@ -157,6 +159,25 @@ class HoroshopGiftsTests(unittest.TestCase):
 
         self.assertEqual(result["imported"], 2)
         self.assertEqual(calls, [[{"article": "MAIN", "gifts": ["EXISTING", "001", "1"]}]])
+
+    def test_permanent_assignment_changes_do_not_remove_active_temporary_gift(self) -> None:
+        from campaign_manager import CampaignScheduler, CampaignStorage, ScheduledCampaign
+        import gifts_server
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            storage.save(ScheduledCampaign(
+                id="a", name="A", start_at="2026-12-01", end_at="2027-01-10", status="active",
+                applied_items=[{"primary_article": "P", "gift_article": "G", "preexisting": False}],
+            ))
+            scheduler = CampaignScheduler(storage, lambda: SimpleNamespace(), ArticleMappings.empty)
+            client = SimpleNamespace(export_products=lambda articles: [{"article": "P", "gifts": ["G"]}], import_products=Mock())
+            with patch.object(gifts_server, "campaign_scheduler", scheduler):
+                for action, expected in (("upsert", True), ("delete", False)):
+                    result, _ = gifts_server.update_permanent_gifts({"P": [GiftPlan("P", "G", "P", "G", 1, action)]}, client, 50)
+                    self.assertTrue(result["P"][0])
+                    self.assertEqual(storage.get("a").applied_items[0]["preexisting"], expected)
+                client.import_products.assert_not_called()
 
     def test_catalog_resolves_display_and_internal_articles_and_preserves_gifts(self) -> None:
         catalog = CatalogIndex.from_raw(

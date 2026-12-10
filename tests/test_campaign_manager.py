@@ -20,7 +20,7 @@ from campaign_manager import (
     format_iso_dt,
     parse_datetime,
 )
-from horoshop_gifts import ArticleMappings, CatalogIndex, CatalogProduct, Credentials, Settings
+from horoshop_gifts import ArticleMappings, CatalogIndex, CatalogProduct, Credentials, HoroshopGiftsError, Settings
 
 
 class CampaignManagerTests(unittest.TestCase):
@@ -146,6 +146,7 @@ class CampaignManagerTests(unittest.TestCase):
             )
             client = client_factory.return_value
             client.export_campaign_catalog.return_value = [{"article": article} for article in ("P1", "P2", "P3", "G1")]
+            client.export_products.return_value = [{"article": article} for article in ("P1", "P2", "P3")]
             client.import_products.return_value = {"status": "OK", "response": {"log": []}}
 
             self.assertFalse(scheduler.activate_campaign(campaign.id)[0])
@@ -163,7 +164,7 @@ class CampaignManagerTests(unittest.TestCase):
             applied = storage.get(campaign.id)
             self.assertEqual(applied.status, "active")
             self.assertEqual([(p["primary_article"], p["gift_article"]) for p in applied.applied_items], [("P1", "G1")])
-            self.assertIn("2 товарів", message)
+            self.assertIn("2 зв'язків", message)
             self.assertEqual(applied.logs[0]["level"], "warning")
             self.assertIn("P2: Rejected", [entry["message"] for entry in applied.logs])
             client.export_campaign_catalog.assert_called_with(fresh=False)
@@ -251,10 +252,76 @@ class CampaignManagerTests(unittest.TestCase):
             client.import_products.return_value = {"status": "OK", "response": {"log": []}}
             scheduler.tick()
             self.assertEqual(storage.get("a").open_articles(), {"P2"})
-            self.assertIsNotNone(storage.get("a").cleanup_retry_at)
+            self.assertIn("GIFT", storage.get("a").gift_removal_retries["P2"])
             client.import_products.return_value["response"]["log"] = [{"article": "P2"}]
             self.assertTrue(scheduler.complete_campaign("a")[0])
             self.assertEqual(storage.get("a").status, "completed")
+
+    def test_each_gift_expires_separately_and_live_gifts_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            now = datetime.datetime.now().replace(microsecond=0)
+            start, end = format_iso_dt(now - datetime.timedelta(days=1)), format_iso_dt(now + datetime.timedelta(days=3))
+            campaign = ScheduledCampaign(id="a", name="A", start_at=start, end_at=end, raw_rows=[
+                {"primary": "P1", "gift": gift} for gift in ("KEEP", "G1", "G2")
+            ])
+            storage.save(campaign)
+            scheduler = CampaignScheduler(storage, lambda: SimpleNamespace(login="", password="", batch_size=50), ArticleMappings.empty)
+            client = client_factory.return_value
+            client.export_campaign_catalog.return_value = [{"article": article} for article in ("P1", "KEEP", "G1", "G2")]
+            current = ["KEEP", "EXTERNAL", {"page": {"id": 20}}]
+            client.export_products.side_effect = lambda _: [{"article": "P1", "gifts": current.copy()}]
+
+            def apply(products):
+                current[:] = products[0]["gifts"]
+                return {"status": "OK", "response": {"log": [{"article": "P1"}]}}
+
+            client.import_products.side_effect = apply
+            self.assertTrue(scheduler.activate_campaign("a")[0])
+            self.assertEqual(current, ["KEEP", "EXTERNAL", {"page": {"id": 20}}, "G1", "G2"])
+            self.assertTrue(storage.get("a").applied_items[0]["preexisting"])
+            self.assertTrue(scheduler.extend_campaign("a", now + datetime.timedelta(days=1), "P1", "G1")[0])
+            active = storage.get("a")
+            self.assertLess(active.end_for("P1", "G1"), active.end_for("P1", "G2"))
+            active.gift_end_at["P1"]["G1"] = format_iso_dt(now - datetime.timedelta(seconds=5))
+            storage.save(active)
+
+            scheduler.tick()
+            self.assertEqual(current, ["KEEP", "EXTERNAL", {"page": {"id": 20}}, "G2"])
+            self.assertEqual(storage.get("a").gift_state("P1", "G1"), "completed")
+            self.assertEqual(storage.get("a").open_pairs(), {("P1", "G2"), ("P1", "KEEP")})
+            self.assertTrue(scheduler.cancel_campaign("a", article="P1", gift="G2")[0])
+            self.assertTrue(scheduler.complete_campaign("a")[0])
+            self.assertEqual(current, ["KEEP", "EXTERNAL", {"page": {"id": 20}}])
+            self.assertEqual(storage.get("a").gift_state("P1", "G2"), "cancelled")
+
+    def test_interrupted_application_is_reconciled_without_losing_cleanup_ownership(self):
+        with tempfile.TemporaryDirectory() as tmpdir, patch("campaign_manager.HoroshopClient") as client_factory:
+            storage = CampaignStorage(Path(tmpdir) / "campaigns.json")
+            now = datetime.datetime.now()
+            storage.save(ScheduledCampaign(
+                id="a", name="A", start_at=format_iso_dt(now), end_at=format_iso_dt(now + datetime.timedelta(days=1)),
+                raw_rows=[{"primary": "P", "gift": "G"}],
+            ))
+            scheduler = CampaignScheduler(storage, lambda: SimpleNamespace(login="", password="", batch_size=50), ArticleMappings.empty)
+            client = client_factory.return_value
+            client.export_campaign_catalog.return_value = [{"article": "P"}, {"article": "G"}]
+            client.export_products.side_effect = [[{"article": "P"}], HoroshopGiftsError("Network interrupted")]
+            client.import_products.side_effect = HoroshopGiftsError("Timeout after request")
+            self.assertFalse(scheduler.activate_campaign("a")[0])
+            self.assertEqual(len(storage.get("a").pending_application), 1)
+
+            client.export_products.side_effect = None
+            client.export_products.return_value = [{"article": "P", "gifts": ["G"]}]
+            scheduler.reconcile_application("a")
+            active = storage.get("a")
+            self.assertEqual(active.status, "active")
+            self.assertEqual(active.pending_application, [])
+            self.assertFalse(active.applied_items[0]["preexisting"])
+            client.import_products.side_effect = None
+            client.import_products.return_value = {"status": "OK", "response": {"log": [{"article": "P"}]}}
+            self.assertTrue(scheduler.complete_campaign("a")[0])
+            client.import_products.assert_called_with([{"article": "P", "gifts": []}])
 
     def test_verification_reads_fresh_catalog_without_changing_campaign(self):
         import gifts_server

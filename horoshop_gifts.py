@@ -1301,6 +1301,8 @@ class HoroshopClient:
             )
             nested = response.get("response")
             page = nested.get("products") if isinstance(nested, dict) else response.get("products")
+            if articles and page is None and str(response.get("status", "")).upper() == "EMPTY":
+                return products
             if not isinstance(page, list):
                 raise HoroshopGiftsError("Експорт каталогу не містить товарів.")
             products.extend(item for item in page if isinstance(item, dict))

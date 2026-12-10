@@ -97,9 +97,13 @@ class ScheduledCampaign:
     raw_rows: list[dict[str, str]] = field(default_factory=list)  # [{"primary": "...", "gift": "..."}]
     resolved_plans: list[dict[str, Any]] = field(default_factory=list)
     applied_items: list[dict[str, Any]] = field(default_factory=list)
+    pending_application: list[dict[str, Any]] = field(default_factory=list)
+    reconcile_after: str | None = None
     article_end_at: dict[str, str] = field(default_factory=dict)
     article_states: dict[str, str] = field(default_factory=dict)
-    cleanup_retry_at: str | None = None
+    gift_end_at: dict[str, dict[str, str]] = field(default_factory=dict)
+    gift_states: dict[str, dict[str, str]] = field(default_factory=dict)
+    gift_removal_retries: dict[str, dict[str, dict[str, str]]] = field(default_factory=dict)
     created_at: str = field(default_factory=lambda: datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     applied_at: str | None = None
     completed_at: str | None = None
@@ -120,22 +124,53 @@ class ScheduledCampaign:
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    def open_articles(self) -> set[str]:
+    def gift_state(self, article: str, gift: str) -> str | None:
+        return self.gift_states.get(article, {}).get(gift) or self.article_states.get(article)
+
+    def open_pairs(self) -> set[tuple[str, str]]:
         if self.status in {"completed", "cancelled"}:
             return set()
-        items = self.applied_items or [item for item in self.resolved_plans if item.get("status", "ready") == "ready"]
-        return {item["primary_article"] for item in items if item.get("primary_article")} - self.article_states.keys()
+        items = [*self.applied_items, *self.pending_application]
+        if not self.applied_items:
+            items.extend(item for item in self.resolved_plans if item.get("status", "ready") == "ready")
+        return {
+            (item["primary_article"], item["gift_article"])
+            for item in items if item.get("primary_article") and item.get("gift_article")
+            and not self.gift_state(item["primary_article"], item["gift_article"])
+        }
 
-    def end_for(self, article: str) -> datetime.datetime:
-        return parse_datetime(self.article_end_at.get(article, self.end_at))
+    def open_articles(self) -> set[str]:
+        return {article for article, _ in self.open_pairs()}
+
+    def end_for(self, article: str, gift: str = "") -> datetime.datetime:
+        return parse_datetime(self.gift_end_at.get(article, {}).get(gift) or self.article_end_at.get(article, self.end_at))
 
     def effective_end(self) -> datetime.datetime:
-        return max((self.end_for(article) for article in self.open_articles()), default=parse_datetime(self.end_at))
+        return max((self.end_for(article, gift) for article, gift in self.open_pairs()), default=parse_datetime(self.end_at))
 
     def active_items(self) -> list[dict[str, Any]]:
         if self.status not in {"active", "error"}:
             return []
-        return [item for item in self.applied_items if item["primary_article"] not in self.article_states]
+        return [item for item in self.applied_items if not self.gift_state(item["primary_article"], item["gift_article"])]
+
+    def tracked_items(self) -> list[dict[str, Any]]:
+        if self.status in {"completed", "cancelled"}:
+            return []
+        return [*self.active_items(), *(
+            item for item in self.pending_application
+            if not self.gift_state(item["primary_article"], item["gift_article"])
+        )]
+
+    def due_removals(self, now: datetime.datetime) -> dict[str, set[tuple[str, str]]]:
+        due: dict[str, set[tuple[str, str]]] = {}
+        for article, gift in self.open_pairs():
+            retry = self.gift_removal_retries.get(article, {}).get(gift)
+            if retry:
+                if parse_datetime(retry["at"]) <= now:
+                    due.setdefault(retry["state"], set()).add((article, gift))
+            elif self.end_for(article, gift) <= now:
+                due.setdefault("completed", set()).add((article, gift))
+        return due
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ScheduledCampaign":
@@ -297,7 +332,7 @@ class CampaignScheduler:
         self.check_interval_seconds = check_interval_seconds
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-        self._action_lock = threading.Lock()
+        self.mutation_lock = threading.RLock()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -335,11 +370,14 @@ class CampaignScheduler:
 
             # 1. Activation check
             if c.status == "pending":
-                if start_dt <= now < end_dt:
+                if (start_dt <= now or c.pending_application) and now < end_dt:
                     logger.info("Triggering scheduled activation for campaign '%s' (ID: %s)", c.name, c.id)
                     self.activate_campaign(c.id)
                 elif now >= end_dt:
-                    with self._action_lock:
+                    if c.tracked_items():
+                        self.complete_campaign(c.id, expired_only=True)
+                        continue
+                    with self.mutation_lock:
                         current = self.storage.get(c.id)
                         if current and current.status == "pending" and now >= current.effective_end():
                             current.status = "completed"
@@ -348,14 +386,14 @@ class CampaignScheduler:
                             self.storage.save(current)
 
             # 2. Deactivation / Auto-removal check
-            elif c.active_items():
-                if c.cleanup_retry_at and now < parse_datetime(c.cleanup_retry_at):
-                    continue
-                if any(now >= c.end_for(article) for article in c.open_articles()):
+            elif c.tracked_items():
+                if c.due_removals(now):
                     self.complete_campaign(c.id, expired_only=True)
+                elif c.pending_application and (not c.reconcile_after or parse_datetime(c.reconcile_after) <= now):
+                    self.reconcile_application(c.id)
 
     def activate_campaign(self, campaign_id: str, fresh: bool | None = None) -> tuple[bool, str]:
-        with self._action_lock:
+        with self.mutation_lock:
             campaign = self.storage.get(campaign_id)
             if not campaign:
                 return False, "Кампанію не знайдено."
@@ -395,10 +433,16 @@ class CampaignScheduler:
                 return False, err_msg
 
             now = datetime.datetime.now()
-            ready_plans = [p for p in plans if p.ready and p.primary_article not in campaign.article_states]
-            expired = {p.primary_article for p in ready_plans if now >= campaign.end_for(p.primary_article)}
-            campaign.article_states.update(dict.fromkeys(expired, "completed"))
-            ready_plans = [p for p in ready_plans if p.primary_article not in expired]
+            original_attempts = {(item["primary_article"], item["gift_article"]): item for item in campaign.pending_application}
+            ready_plans = []
+            for plan in plans:
+                primary, gift = plan.primary_article, plan.gift_article
+                if plan.ready and not campaign.gift_state(primary, gift):
+                    if now >= campaign.end_for(primary, gift):
+                        if (primary, gift) not in original_attempts:
+                            campaign.gift_states.setdefault(primary, {})[gift] = "completed"
+                    else:
+                        ready_plans.append(plan)
             for item in plans:
                 if not item.ready:
                     campaign.add_log(f"{item.user_primary} → {item.user_gift}: {item.error}", "warning")
@@ -417,40 +461,67 @@ class CampaignScheduler:
 
             payload: list[dict[str, Any]] = []
             applied_pairs: list[dict[str, Any]] = []
-            other_gifts, controlled = self._other_gifts(campaign.id)
+            _, controlled = self._other_gifts(campaign.id)
+            try:
+                current = catalog if use_fresh else CatalogIndex.from_raw(client.export_products(sorted(grouped)))
+            except Exception as exc:
+                err_msg = f"Не вдалося отримати поточні подарунки: {exc}"
+                campaign.status = "error"
+                campaign.error_message = err_msg
+                campaign.add_log(err_msg, "error")
+                self.storage.save(campaign)
+                return False, err_msg
+            confirmed_articles: set[str] = set()
             for primary_article, group in grouped.items():
-                product = catalog.by_article.get(primary_article)
+                product = current.by_article.get(primary_article)
                 if product is None:
                     campaign.add_log(f"{primary_article}: товар відсутній в експорті каталогу.", "warning")
                     continue
                 existing = {gift_article(gift).casefold() for gift in product.gifts}
-                other = other_gifts.get(primary_article, {})
-                held = [gift for key, gift in other.items() if key not in existing]
-                known = existing | other.keys()
-                new_gifts, _ = mutate_gifts((*product.gifts, *held), group)
-                payload.append({"article": primary_article, "gifts": new_gifts})
+                new_gifts, _ = mutate_gifts(product.gifts, group)
+                if new_gifts == list(product.gifts):
+                    confirmed_articles.add(primary_article)
+                else:
+                    payload.append({"article": primary_article, "gifts": new_gifts})
                 for g in group:
+                    original = original_attempts.get((g.primary_article, g.gift_article))
                     applied_pairs.append({
                         "primary_article": g.primary_article,
                         "gift_article": g.gift_article,
                         "primary_display": g.primary_display,
                         "gift_display": g.gift_display,
-                        "preexisting": g.gift_article.casefold() in known
-                        and (primary_article, g.gift_article.casefold()) not in controlled,
+                        "preexisting": original["preexisting"] if original else (
+                            g.gift_article.casefold() in existing and (primary_article, g.gift_article.casefold()) not in controlled
+                        ),
                     })
 
             # Send import to Horoshop
             campaign.add_log(f"Надсилання {len(payload)} оновлених товарів у Хорошоп...", "info")
             self.storage.save(campaign)
             api_results: dict[str, tuple[bool, str]] = {}
+            attempted: set[str] = set()
             try:
                 for start in range(0, len(payload), settings.batch_size):
                     batch = payload[start : start + settings.batch_size]
+                    attempted.update(item["article"] for item in batch)
+                    campaign.pending_application = list({
+                        **original_attempts,
+                        **{(p["primary_article"], p["gift_article"]): p for p in applied_pairs if p["primary_article"] in attempted},
+                    }.values())
+                    self.storage.save(campaign)
                     api_results.update(import_results(client.import_products(batch)))
             except Exception as exc:
                 campaign.add_log(f"Помилка імпорту в Хорошоп API: {exc}", "error")
 
-            confirmed_articles = set()
+            read_back: set[tuple[str, str]] = set()
+            unresolved = attempted - api_results.keys()
+            if unresolved:
+                try:
+                    latest = CatalogIndex.from_raw(client.export_products(sorted(unresolved)))
+                    read_back = {(pair.primary_article, pair.gift_article.casefold()) for pair in latest.associations()}
+                    unresolved = set()
+                except Exception as exc:
+                    campaign.add_log(f"Не вдалося звірити непідтверджені оновлення: {exc}", "warning")
             for item in payload:
                 article = item["article"]
                 success, message = api_results.get(article, (False, "API не повернуло результат."))
@@ -459,7 +530,17 @@ class CampaignScheduler:
                 else:
                     campaign.add_log(f"{article}: {message or 'Хорошоп відхилив оновлення.'}", "warning")
 
-            if not confirmed_articles:
+            applied = [
+                pair for pair in applied_pairs
+                if pair["primary_article"] in confirmed_articles
+                or (pair["primary_article"], pair["gift_article"].casefold()) in read_back
+            ]
+            reconsidered = {(item["primary_article"], item["gift_article"]) for item in applied_pairs}
+            campaign.pending_application = [item for key, item in original_attempts.items() if key not in reconsidered]
+            campaign.pending_application.extend(item for item in applied_pairs if item["primary_article"] in unresolved)
+            if campaign.pending_application:
+                campaign.reconcile_after = format_iso_dt(datetime.datetime.now() + datetime.timedelta(minutes=5))
+            if not applied:
                 err_msg = "Хорошоп не підтвердив оновлення жодного товару. Перегляньте журнал акції."
                 campaign.status = "error"
                 campaign.error_message = err_msg
@@ -469,16 +550,17 @@ class CampaignScheduler:
 
             campaign.status = "active"
             campaign.applied_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            campaign.applied_items = [pair for pair in applied_pairs if pair["primary_article"] in confirmed_articles]
-            fail_count = len(grouped) - len(confirmed_articles)
+            campaign.applied_items = applied
+            product_count = len({pair["primary_article"] for pair in applied})
+            fail_count = len(ready_plans) - len(applied)
             invalid_count = sum(not plan.ready for plan in plans)
             warnings = []
             if fail_count:
-                warnings.append(f"Хорошоп не підтвердив оновлення для {fail_count} товарів.")
+                warnings.append(f"Хорошоп не підтвердив {fail_count} зв'язків.")
             if invalid_count:
                 warnings.append(f"Зв'язків з помилками перевірки: {invalid_count}.")
             campaign.error_message = " ".join(warnings) or None
-            summary = f"Акцію застосовано: товарів — {len(confirmed_articles)}, зв'язків — {len(campaign.applied_items)}."
+            summary = f"Акцію застосовано: товарів — {product_count}, зв'язків — {len(campaign.applied_items)}."
             if campaign.error_message:
                 summary = f"{summary} {campaign.error_message}"
             campaign.add_log(summary, "warning" if warnings else "success")
@@ -486,13 +568,41 @@ class CampaignScheduler:
             logger.info("Campaign '%s': %s", campaign.name, summary)
             return True, summary
 
+    def reconcile_application(self, campaign_id: str) -> None:
+        with self.mutation_lock:
+            campaign = self.storage.get(campaign_id)
+            if not campaign or campaign.status in {"completed", "cancelled"} or not campaign.pending_application:
+                return
+            pending = [item for item in campaign.pending_application if not campaign.gift_state(item["primary_article"], item["gift_article"])]
+            try:
+                settings = self.get_settings()
+                client = HoroshopClient(settings, Credentials(login=settings.login, password=settings.password))
+                catalog = CatalogIndex.from_raw(client.export_products(sorted({item["primary_article"] for item in pending})))
+            except Exception as error:
+                campaign.reconcile_after = format_iso_dt(datetime.datetime.now() + datetime.timedelta(minutes=5))
+                campaign.add_log(f"Повторна звірка після активації: {error}", "warning")
+                self.storage.save(campaign)
+                return
+            present = {(pair.primary_article, pair.gift_article.casefold()) for pair in catalog.associations()}
+            confirmed = [item for item in pending if (item["primary_article"], item["gift_article"].casefold()) in present]
+            if confirmed:
+                campaign.status = "active"
+                campaign.applied_at = campaign.applied_at or format_iso_dt(datetime.datetime.now())
+                campaign.applied_items.extend(confirmed)
+            campaign.pending_application = []
+            campaign.reconcile_after = None
+            message = f"Повторна звірка: знайдено {len(confirmed)} з {len(pending)} непідтверджених зв'язків."
+            campaign.add_log(message, "success" if len(confirmed) == len(pending) else "warning")
+            campaign.error_message = removal_error(campaign) or (message if len(confirmed) != len(pending) or not campaign.applied_items else None)
+            self.storage.save(campaign)
+
     def _other_gifts(self, campaign_id: str) -> tuple[dict[str, dict[str, str]], set[tuple[str, str]]]:
         gifts: dict[str, dict[str, str]] = {}
         controlled = set()
         for other in self.storage.load_all():
             if other.id == campaign_id:
                 continue
-            for item in other.active_items():
+            for item in other.tracked_items():
                 primary, gift = item["primary_article"], item["gift_article"]
                 key = gift.casefold()
                 gifts.setdefault(primary, {})[key] = gift
@@ -500,129 +610,217 @@ class CampaignScheduler:
                     controlled.add((primary, key))
         return gifts, controlled
 
-    def extend_campaign(self, campaign_id: str, end_at: datetime.datetime, article: str = "") -> tuple[bool, str]:
-        with self._action_lock:
+    def temporary_pairs(self) -> set[tuple[str, str]]:
+        return {
+            (item["primary_article"], item["gift_article"].casefold())
+            for campaign in self.storage.load_all() for item in campaign.tracked_items()
+        }
+
+    def set_permanent_pairs(self, changes: dict[tuple[str, str], bool], except_campaign: str = "") -> None:
+        if not changes:
+            return
+        for campaign in self.storage.load_all():
+            if campaign.id == except_campaign:
+                continue
+            changed = False
+            for item in campaign.tracked_items():
+                key = (item["primary_article"], item["gift_article"].casefold())
+                if key in changes and bool(item.get("preexisting")) != changes[key]:
+                    item["preexisting"] = changes[key]
+                    changed = True
+            if changed:
+                self.storage.save(campaign)
+
+    def extend_campaign(
+        self, campaign_id: str, end_at: datetime.datetime, article: str = "", gift: str = "",
+    ) -> tuple[bool, str]:
+        with self.mutation_lock:
             campaign = self.storage.get(campaign_id)
             if not campaign or campaign.status in {"completed", "cancelled"}:
                 return False, "Акцію завершено або не знайдено."
-            articles = campaign.open_articles()
-            if article and article not in articles:
-                return False, "Цей артикул більше не діє в акції."
-            current_end = campaign.end_for(article) if article else parse_datetime(campaign.end_at)
-            if end_at <= max(current_end, datetime.datetime.now(), parse_datetime(campaign.start_at)):
-                return False, "Новий термін має бути пізнішим за чинний термін, початок акції та поточний час."
+            pairs = campaign.open_pairs()
+            scope = {(p, g) for p, g in pairs if (not article or p == article) and (not gift or g == gift)}
+            if (article or gift) and (not scope or (gift and not article)):
+                return False, "Цей товар або подарунок більше не діє в акції."
+            earliest = max(datetime.datetime.now(), parse_datetime(campaign.start_at))
+            if not gift:
+                earliest = max(earliest, campaign.end_for(article))
+            if end_at <= earliest:
+                return False, "Вкажіть пізнішу дату й час."
+            if gift and campaign.gift_removal_retries.get(article, {}).get(gift, {}).get("state") == "cancelled":
+                return False, "Для цього подарунка вже запущено скасування."
 
             end_text = format_iso_dt(end_at)
-            if article:
-                campaign.article_end_at[article] = end_text
+            previous_removal_error = removal_error(campaign)
+            if gift:
+                campaign.gift_end_at.setdefault(article, {})[gift] = end_text
+                message = f"{article} → {gift}: термін встановлено до {format_display_dt(end_at)}."
             else:
-                campaign.end_at = end_text
-                for open_article in articles:
-                    if campaign.end_for(open_article) <= end_at:
-                        campaign.article_end_at.pop(open_article, None)
-            message = f"{article + ': ' if article else 'Акцію '}продовжено до {format_display_dt(end_at)}."
+                if article:
+                    campaign.article_end_at[article] = end_text
+                else:
+                    campaign.end_at = end_text
+                    for primary in {p for p, _ in scope}:
+                        if campaign.end_for(primary) <= end_at:
+                            campaign.article_end_at.pop(primary, None)
+                for primary, gift_article_id in scope:
+                    override = campaign.gift_end_at.get(primary, {}).get(gift_article_id)
+                    if override and parse_datetime(override) <= end_at:
+                        campaign.gift_end_at[primary].pop(gift_article_id)
+                message = f"{article + ': ' if article else 'Акцію '}продовжено до {format_display_dt(end_at)}."
+            for primary, gift_article_id in scope:
+                retries = campaign.gift_removal_retries.get(primary, {})
+                if retries.get(gift_article_id, {}).get("state") == "completed":
+                    retries.pop(gift_article_id, None)
+            if previous_removal_error:
+                campaign.error_message = removal_error(campaign)
             campaign.add_log(message, "success")
             self.storage.save(campaign)
             return True, message
 
     def complete_campaign(self, campaign_id: str, *, expired_only: bool = False) -> tuple[bool, str]:
-        with self._action_lock:
+        with self.mutation_lock:
             campaign = self.storage.get(campaign_id)
-            if not campaign or campaign.status not in {"active", "error"}:
+            if not campaign or (campaign.status not in {"active", "error"} and not campaign.pending_application):
                 return False, "Акція ще не діє, вже завершена або не знайдена."
-            targets = campaign.open_articles()
-            if expired_only:
-                now = datetime.datetime.now()
-                targets = {article for article in targets if now >= campaign.end_for(article)}
-                if not targets:
-                    return True, "Подарунки ще діють."
-            return self._close_articles(campaign, targets, "completed")
+            if not expired_only:
+                return self._close_pairs(campaign, campaign.open_pairs(), "completed")
+            results = [self._close_pairs(campaign, targets, state) for state, targets in campaign.due_removals(datetime.datetime.now()).items()]
+            return all(ok for ok, _ in results), " ".join(message for _, message in results) or "Подарунки ще діють."
 
-    def cancel_campaign(self, campaign_id: str, remove_gifts: bool = True, article: str = "") -> tuple[bool, str]:
-        with self._action_lock:
+    def cancel_campaign(
+        self, campaign_id: str, remove_gifts: bool = True, article: str = "", gift: str = "",
+    ) -> tuple[bool, str]:
+        with self.mutation_lock:
             campaign = self.storage.get(campaign_id)
             if not campaign or campaign.status == "completed":
                 return False, "Акцію завершено або не знайдено."
             if campaign.status == "cancelled":
                 return True, "Акцію вже скасовано."
-            targets = campaign.open_articles()
-            if article and article not in targets:
-                return False, "Цей артикул більше не діє в акції."
-            return self._close_articles(campaign, {article} if article else targets, "cancelled", remove_gifts)
+            targets = {(p, g) for p, g in campaign.open_pairs() if (not article or p == article) and (not gift or g == gift)}
+            if (article or gift) and (not targets or (gift and not article)):
+                return False, "Цей товар або подарунок більше не діє в акції."
+            return self._close_pairs(campaign, targets, "cancelled", remove_gifts)
 
     def delete_campaign(self, campaign_id: str) -> tuple[bool, str]:
-        with self._action_lock:
+        with self.mutation_lock:
             campaign = self.storage.get(campaign_id)
             if not campaign:
                 return False, "Акцію не знайдено."
-            if campaign.active_items():
-                ok, message = self._close_articles(campaign, campaign.open_articles(), "completed")
+            if campaign.tracked_items():
+                ok, message = self._close_pairs(campaign, campaign.open_pairs(), "completed")
                 if not ok:
                     return False, message
             return self.storage.delete(campaign_id), "Акцію видалено."
 
-    def _close_articles(
-        self, campaign: ScheduledCampaign, targets: set[str], state: str, remove_gifts: bool = True,
+    def _close_pairs(
+        self, campaign: ScheduledCampaign, targets: set[tuple[str, str]], state: str, remove_gifts: bool = True,
     ) -> tuple[bool, str]:
-        held, _ = self._other_gifts(campaign.id) if remove_gifts and campaign.applied_items else ({}, set())
+        open_before = campaign.open_pairs()
+        previous_removal_error = removal_error(campaign)
+        active = campaign.tracked_items()
+        if not remove_gifts:
+            permanent = {
+                (item["primary_article"], item["gift_article"].casefold()): True
+                for item in active if (item["primary_article"], item["gift_article"]) in targets
+            }
+            self.set_permanent_pairs(permanent, except_campaign=campaign.id)
+
+        held, _ = self._other_gifts(campaign.id) if remove_gifts and active else ({}, set())
         removals: dict[str, list[GiftPlan]] = {}
-        for item in campaign.active_items() if remove_gifts else []:
+        for item in active if remove_gifts else []:
             primary, gift = item["primary_article"], item["gift_article"]
-            if primary in targets and not item.get("preexisting") and gift.casefold() not in held.get(primary, {}):
+            if (primary, gift) in targets and not item.get("preexisting") and gift.casefold() not in held.get(primary, {}):
                 removals.setdefault(primary, []).append(GiftPlan(primary, gift, primary, gift, 0, action="delete"))
 
-        confirmed = targets - removals.keys()
+        pending = {(article, plan.gift_article) for article, plans in removals.items() for plan in plans}
+        confirmed = targets - pending
         if removals:
-            try:
-                settings = self.get_settings()
-                client = HoroshopClient(settings, Credentials(login=settings.login, password=settings.password))
-                catalog = CatalogIndex.from_raw(client.export_products(sorted(removals)))
-                payload = []
-                for article, plans in removals.items():
-                    product = catalog.by_article.get(article)
-                    if product is None:
-                        confirmed.add(article)
-                        continue
-                    revised, _ = mutate_gifts(product.gifts, plans)
-                    if revised == list(product.gifts):
-                        confirmed.add(article)
-                    else:
-                        payload.append({"article": article, "gifts": revised})
-                for start in range(0, len(payload), settings.batch_size):
-                    batch = payload[start : start + settings.batch_size]
-                    results = import_results(client.import_products(batch))
-                    for product in batch:
-                        article = product["article"]
-                        ok, message = results.get(article, (False, "API не повернуло результат."))
-                        if ok:
-                            confirmed.add(article)
-                        else:
-                            campaign.add_log(f"{article}: {message or 'Хорошоп відхилив оновлення.'}", "error")
-            except Exception as error:
-                campaign.add_log(f"Помилка під час видалення подарунків: {error}", "error")
+            self._remove_from_catalog(campaign, removals, confirmed)
 
-        campaign.article_states.update(dict.fromkeys(confirmed, state))
+        for article, gift in confirmed:
+            campaign.gift_states.setdefault(article, {})[gift] = state
+            retries = campaign.gift_removal_retries.get(article, {})
+            retries.pop(gift, None)
+            if not retries:
+                campaign.gift_removal_retries.pop(article, None)
+        campaign.pending_application = [
+            item for item in campaign.pending_application if (item["primary_article"], item["gift_article"]) not in confirmed
+        ]
+        remaining = open_before - confirmed
+        remaining_articles = {article for article, _ in remaining}
+        for article in {article for article, _ in confirmed} - remaining_articles:
+            campaign.article_states[article] = state
         failed = targets - confirmed
         action = "Скасовано" if state == "cancelled" else "Завершено"
-        message = f"{action} для {len(confirmed)} артикулів."
+        message = f"{action} зв'язків: {len(confirmed)}."
         if len(confirmed) == 1:
-            message = f"{action} для артикула {next(iter(confirmed))}."
+            article, gift = next(iter(confirmed))
+            message = f"{action}: {article} → {gift}."
         if failed:
-            campaign.error_message = f"Потрібно повторити видалення для {len(failed)} артикулів."
-            campaign.cleanup_retry_at = format_iso_dt(datetime.datetime.now() + datetime.timedelta(minutes=5))
-            message += f" {campaign.error_message}"
-        else:
-            campaign.error_message = None
-            campaign.cleanup_retry_at = None
-            if not campaign.open_articles():
-                campaign.status = state
-                if state == "cancelled":
-                    campaign.cancelled_at = format_iso_dt(datetime.datetime.now())
-                else:
-                    campaign.completed_at = format_iso_dt(datetime.datetime.now())
+            retry_at = format_iso_dt(datetime.datetime.now() + datetime.timedelta(minutes=5))
+            for article, gift in failed:
+                campaign.gift_removal_retries.setdefault(article, {})[gift] = {"at": retry_at, "state": state}
+            message += f" Потрібно повторити видалення для {len(failed)} зв'язків."
+        if previous_removal_error or failed or not remaining_articles:
+            campaign.error_message = removal_error(campaign)
+        if not remaining_articles:
+            campaign.status = state
+            if state == "cancelled":
+                campaign.cancelled_at = format_iso_dt(datetime.datetime.now())
+            else:
+                campaign.completed_at = format_iso_dt(datetime.datetime.now())
         campaign.add_log(message, "warning" if failed else "success")
         self.storage.save(campaign)
         return not failed, message
+
+    def _remove_from_catalog(
+        self, campaign: ScheduledCampaign, removals: dict[str, list[GiftPlan]], confirmed: set[tuple[str, str]],
+    ) -> None:
+        attempted: set[str] = set()
+        answered: set[str] = set()
+        try:
+            settings = self.get_settings()
+            client = HoroshopClient(settings, Credentials(login=settings.login, password=settings.password))
+            catalog = CatalogIndex.from_raw(client.export_products(sorted(removals)))
+            payload = []
+            for article, plans in removals.items():
+                product = catalog.by_article.get(article)
+                current_gifts = product.gifts if product is not None else ()
+                existing = {gift_article(gift).casefold() for gift in current_gifts}
+                confirmed.update((article, plan.gift_article) for plan in plans if plan.gift_article.casefold() not in existing)
+                revised, _ = mutate_gifts(current_gifts, plans)
+                if revised != list(current_gifts):
+                    payload.append({"article": article, "gifts": revised})
+            for start in range(0, len(payload), settings.batch_size):
+                batch = payload[start : start + settings.batch_size]
+                attempted.update(product["article"] for product in batch)
+                results = import_results(client.import_products(batch))
+                answered.update(results)
+                for product in batch:
+                    article = product["article"]
+                    ok, message = results.get(article, (False, "API не повернуло результат."))
+                    if ok:
+                        confirmed.update((article, plan.gift_article) for plan in removals[article])
+                    else:
+                        campaign.add_log(f"{article}: {message or 'Хорошоп відхилив оновлення.'}", "error")
+        except Exception as error:
+            campaign.add_log(f"Помилка під час видалення подарунків: {error}", "error")
+        if missing := attempted - answered:
+            try:
+                latest = CatalogIndex.from_raw(client.export_products(sorted(missing)))
+                present = {(pair.primary_article, pair.gift_article.casefold()) for pair in latest.associations()}
+                confirmed.update(
+                    (article, plan.gift_article) for article in missing for plan in removals[article]
+                    if (article, plan.gift_article.casefold()) not in present
+                )
+            except Exception as error:
+                campaign.add_log(f"Не вдалося звірити непідтверджені видалення: {error}", "warning")
+
+
+def removal_error(campaign: ScheduledCampaign) -> str | None:
+    waiting = sum(len(gifts) for gifts in campaign.gift_removal_retries.values())
+    return f"Не підтверджено видалення {waiting} зв'язків." if waiting else None
 
 
 def build_campaign_excel(campaign: ScheduledCampaign) -> bytes:
@@ -690,7 +888,7 @@ def build_campaign_excel(campaign: ScheduledCampaign) -> bytes:
     for r_idx, item in enumerate(items_to_display, start=2):
         primary = item.get("primary_article", "")
         gift = item.get("gift_article", "")
-        state = campaign.article_states.get(primary, campaign.status)
+        state = campaign.gift_state(primary, gift) or campaign.status
         status = {
             "cancelled": "Скасовано", "completed": "Завершено", "pending": "Заплановано", "error": "Помилка",
         }.get(state, "Задіяно на сайті" if (primary, gift) in applied_keys else "Не застосовано")
@@ -700,7 +898,7 @@ def build_campaign_excel(campaign: ScheduledCampaign) -> bytes:
             item.get("gift_display", ""),
             gift,
             status,
-            campaign.article_end_at.get(primary, campaign.end_at),
+            format_iso_dt(campaign.end_for(primary, gift)),
         ])
         for c_idx in range(1, 5):
             items_sheet.cell(row=r_idx, column=c_idx).number_format = "@"

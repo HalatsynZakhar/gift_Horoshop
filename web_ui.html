@@ -696,6 +696,8 @@
     .campaign-product-group > summary { padding: 10px 12px; cursor: pointer; background: #f5f8fc; }
     .campaign-product-group .actions { padding: 0 12px 12px; }
     .campaign-group-meta { margin-left: 8px; color: #556782; font-size: 12px; }
+    .campaign-gift-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+    .campaign-gift-actions button { min-height: 31px; padding: 4px 8px; }
     #camp-extend-form { padding: 10px 18px; border-top: 1px solid #d5deeb; }
     #category-catalog { width: min(880px, calc(100% - 24px)); max-height: 88vh; padding: 0; border: 1px solid #d5deeb; border-radius: 10px; color: #172033; box-shadow: 0 20px 48px #0f172a55; }
     #category-catalog::backdrop { background: #0f172a99; }
@@ -2464,10 +2466,19 @@
       return article && article !== display ? `${pill}<span class="hint">Артикул Хорошоп: ${esc(article)}</span>` : pill;
     }
 
+    function campaignGiftState(campaign, article, gift) {
+      return campaign.gift_states?.[article]?.[gift] || campaign.article_states?.[article];
+    }
+
+    function campaignGiftEnd(campaign, article, gift) {
+      return campaign.gift_end_at?.[article]?.[gift] || campaign.article_end_at?.[article] || campaign.end_at;
+    }
+
     function renderCampaignItems(campaign, verification = currentCampaignVerification) {
       const pairKey = item => JSON.stringify([item.primary_article, item.gift_article]);
       const applied = campaign.applied_items || [];
       const appliedKeys = new Set(applied.map(pairKey));
+      const awaitingKeys = new Set((campaign.pending_application || []).map(pairKey));
       const checked = new Map(verification.map(item => [pairKey(item), item.present]));
       const pending = campaign.status === 'pending' || (campaign.status === 'error' && !campaign.applied_at);
       const managed = ['pending', 'active', 'error'].includes(campaign.status);
@@ -2487,24 +2498,35 @@
         const matches = [key, display, ...items.flatMap(item => [item.gift_display, item.gift_article])];
         if (search && !matches.some(value => String(value || '').toLowerCase().includes(search))) continue;
         const state = campaign.article_states?.[article];
-        const end = campaign.article_end_at?.[article] || campaign.end_at;
-        const eligible = article && !state && managed && items.some(item => appliedKeys.has(pairKey(item)) || (pending && item.status === 'ready'));
+        const isOpen = item => article && item.gift_article && !campaignGiftState(campaign, article, item.gift_article)
+          && managed && (appliedKeys.has(pairKey(item)) || awaitingKeys.has(pairKey(item)) || (pending && item.status === 'ready'));
+        const open = items.filter(isOpen);
+        const deadlines = new Set(open.map(item => campaignGiftEnd(campaign, article, item.gift_article)));
+        const deadlineLabel = deadlines.size > 1 ? 'різні терміни' : `до ${formatDateNice([...deadlines][0] || campaignGiftEnd(campaign, article))}`;
         const details = document.createElement('details');
         details.className = 'campaign-product-group';
         details.dataset.key = key;
         details.open = opened.has(key);
         const stateLabel = ({ cancelled: 'Скасовано', completed: 'Завершено' })[state] || '';
         details.innerHTML = `<summary><strong>${esc(display)}</strong>
-          <span class="campaign-group-meta">${display !== key ? `${esc(key)} · ` : ''}${items.length} зв’язків · ${esc(stateLabel || `до ${formatDateNice(end)}`)}</span></summary>`;
+          <span class="campaign-group-meta">${display !== key ? `${esc(key)} · ` : ''}${open.length} з ${items.length} зв’язків відкрито · ${esc(stateLabel || deadlineLabel)}</span></summary>`;
         const showRows = () => {
           if (!details.open || details.children.length > 1) return;
-          const rows = items.map(item => {
+          const rows = items.map((item, index) => {
             const present = checked.get(pairKey(item));
+            const giftState = campaignGiftState(campaign, article, item.gift_article);
+            const retry = campaign.gift_removal_retries?.[article]?.[item.gift_article];
             let kind = item.status || 'ready';
             let label = statusText(kind);
-            if (stateLabel) {
+            if (giftState) {
               kind = 'ready';
-              label = stateLabel;
+              label = giftState === 'cancelled' ? 'Скасовано' : 'Завершено';
+            } else if (retry) {
+              kind = 'error';
+              label = 'Очікує повторного видалення';
+            } else if (awaitingKeys.has(pairKey(item))) {
+              kind = 'ready';
+              label = 'Очікує звірки після активації';
             } else if (appliedKeys.has(pairKey(item))) {
               kind = present === false ? 'error' : 'synced';
               if (present === true) label = 'Є в Хорошоп';
@@ -2514,14 +2536,29 @@
               kind = 'error';
               label = 'Не застосовано';
             }
-            return `<tr><td>${campaignProduct(item, 'gift', true)}</td><td><span class="tag ${esc(kind)}">${esc(label)}</span>${item.message ? `<div class="hint">${esc(item.message)}</div>` : ''}</td></tr>`;
+            const actions = isOpen(item) ? `<div class="campaign-gift-actions">
+              ${retry?.state !== 'cancelled' ? `<button type="button" class="secondary" data-gift-index="${index}" data-gift-action="extend">Змінити дату</button>` : ''}
+              <button type="button" class="secondary" data-gift-index="${index}" data-gift-action="cancel">Зняти з акції</button>
+            </div>` : '';
+            return `<tr><td>${campaignProduct(item, 'gift', true)}</td><td><span class="tag ${esc(kind)}">${esc(label)}</span>
+              ${item.preexisting ? '<div class="hint">Постійний подарунок</div>' : ''}
+              ${item.message ? `<div class="hint">${esc(item.message)}</div>` : ''}</td>
+              <td>${esc(formatDateNice(campaignGiftEnd(campaign, article, item.gift_article)))}</td><td>${actions}</td></tr>`;
           }).join('');
-          details.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Подарунок</th><th>Стан зв’язку</th></tr></thead><tbody>${rows}</tbody></table>
-            ${eligible ? `<div class="actions"><button type="button" class="secondary camp-group-extend">Продовжити</button><button type="button" class="danger camp-group-cancel">Скасувати для артикула</button></div>` : ''}`);
-          if (eligible) {
+          details.insertAdjacentHTML('beforeend', `<table><thead><tr><th>Подарунок</th><th>Стан зв’язку</th><th>Термін акції</th><th>Дії</th></tr></thead><tbody>${rows}</tbody></table>
+            ${open.length ? `<div class="actions"><button type="button" class="secondary camp-group-extend">Продовжити</button><button type="button" class="danger camp-group-cancel">Скасувати для артикула</button></div>` : ''}`);
+          if (open.length) {
             details.querySelector('.camp-group-extend').onclick = () => openCampaignExtension(campaign, article, display);
             details.querySelector('.camp-group-cancel').onclick = event => cancelCampaignSelection(campaign, article, display, event.currentTarget);
           }
+          details.querySelector('tbody').addEventListener('click', event => {
+            const button = event.target.closest('button[data-gift-index]');
+            if (!button) return;
+            const item = items[Number(button.dataset.giftIndex)];
+            const label = `${display} → ${item.gift_display || item.gift_article}`;
+            if (button.dataset.giftAction === 'extend') openCampaignExtension(campaign, article, label, item.gift_article);
+            else cancelCampaignSelection(campaign, article, label, button, item.gift_article);
+          });
         };
         details.addEventListener('toggle', showRows);
         campaignItemsWrap.append(details);
@@ -2530,10 +2567,11 @@
       if (!campaignItemsWrap.children.length) campaignItemsWrap.innerHTML = '<p class="empty">Товарів не знайдено.</p>';
     }
 
-    function openCampaignExtension(campaign, article = '', display = '') {
+    function openCampaignExtension(campaign, article = '', display = '', gift = '') {
       campaignExtensionForm.dataset.article = article;
+      campaignExtensionForm.dataset.gift = gift;
       document.getElementById('camp-extend-label').textContent = article ? `Новий термін для ${display}` : 'Новий термін для всієї акції';
-      campaignExtensionEnd.value = (campaign.article_end_at?.[article] || campaign.end_at).replace(' ', 'T');
+      campaignExtensionEnd.value = campaignGiftEnd(campaign, article, gift).replace(' ', 'T');
       campaignExtensionForm.hidden = false;
       campaignExtensionEnd.focus();
     }
@@ -2566,9 +2604,9 @@
       }
     }
 
-    function cancelCampaignSelection(campaign, article, display, button) {
-      const label = article ? `Скасувати акцію для товару «${display}»?` : 'Скасувати всю акцію?';
-      if (confirm(label)) updateCampaignSelection(campaign, 'cancel', { primary_article: article }, button);
+    function cancelCampaignSelection(campaign, article, display, button, gift = '') {
+      const label = gift ? `Зняти з акції зв’язок «${display}»?` : article ? `Скасувати акцію для товару «${display}»?` : 'Скасувати всю акцію?';
+      if (confirm(label)) updateCampaignSelection(campaign, 'cancel', { primary_article: article, gift_article: gift }, button);
     }
 
     campaignItemSearch.addEventListener('input', () => {
@@ -2578,7 +2616,7 @@
       event.preventDefault();
       if (currentModalCampaign) {
         updateCampaignSelection(currentModalCampaign, 'extend', {
-          primary_article: campaignExtensionForm.dataset.article, end_at: campaignExtensionEnd.value,
+          primary_article: campaignExtensionForm.dataset.article, gift_article: campaignExtensionForm.dataset.gift, end_at: campaignExtensionEnd.value,
         }, document.getElementById('camp-extend-submit'));
       }
     });
@@ -2660,7 +2698,7 @@
         setCampaignSyncStatus(data.error_message, data.status === 'error' ? 'error' : 'warn');
         const verifyButton = document.getElementById('camp-modal-verify-btn');
         const manageable = ['pending', 'active', 'error'].includes(data.status);
-        verifyButton.hidden = !manageable || !data.applied_items?.some(item => !data.article_states?.[item.primary_article]);
+        verifyButton.hidden = !manageable || !data.applied_items?.some(item => !campaignGiftState(data, item.primary_article, item.gift_article));
         verifyButton.onclick = () => verifyCampaign(data, verifyButton);
         const extendButton = document.getElementById('camp-modal-extend-btn');
         extendButton.hidden = !manageable;

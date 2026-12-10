@@ -44,6 +44,7 @@ from horoshop_gifts import (
     prepare_plan,
     read_gifts_workbook,
     save_article_mappings,
+    gift_article,
 )
 from images_feed import images_feed
 from campaign_manager import (
@@ -333,26 +334,15 @@ def execute_rows(
     mappings: ArticleMappings | None = None,
 ) -> dict[str, Any]:
     runtime_settings = get_settings()
-    catalog, client = catalog_for(credentials, force_refresh=True)
+    catalog, client = catalog_for(credentials)
     plan = prepare_plan(rows, catalog, normalize_articles=normalize_articles, mappings=mappings)
     grouped: dict[str, list[GiftPlan]] = {}
     for item in plan:
         if item.ready:
             grouped.setdefault(item.primary_article, []).append(item)
 
-    payload: list[dict[str, Any]] = []
-    pending_messages: dict[tuple[str, str], str] = {}
-    for primary_article, group in grouped.items():
-        product = catalog.by_article.get(primary_article)
-        if product is None:
-            continue
-        gifts, messages = mutate_gifts(product.gifts, group)
-        pending_messages.update(messages)
-        payload.append({"article": primary_article, "gifts": gifts})
-
-    api_results: dict[str, tuple[bool, str]] = {}
-    for start in range(0, len(payload), runtime_settings.batch_size):
-        api_results.update(import_results(client.import_products(payload[start : start + runtime_settings.batch_size])))
+    with campaign_scheduler.mutation_lock:
+        api_results, pending_messages = update_permanent_gifts(grouped, client, runtime_settings.batch_size)
 
     result_items: list[dict[str, Any]] = []
     failures: list[tuple[GiftPlan, str, str]] = []
@@ -383,6 +373,67 @@ def execute_rows(
     result = with_failed_excel(result, failures)
     result = with_report_excel(result, report_entries, "horoshop_gifts_report.xlsx")
     return result
+
+
+def update_permanent_gifts(
+    grouped: dict[str, list[GiftPlan]], client: HoroshopClient, batch_size: int,
+) -> tuple[dict[str, tuple[bool, str]], dict[tuple[str, str], str]]:
+    if not grouped:
+        return {}, {}
+    catalog = CatalogIndex.from_raw(client.export_products(sorted(grouped)))
+    temporary_pairs = campaign_scheduler.temporary_pairs()
+    payload: list[dict[str, Any]] = []
+    messages: dict[tuple[str, str], str] = {}
+    results: dict[str, tuple[bool, str]] = {}
+    expected: dict[str, dict[str, bool]] = {}
+    for article, group in grouped.items():
+        product = catalog.by_article.get(article)
+        if product is None:
+            results[article] = (False, "Товар відсутній у поточному каталозі Хорошоп.")
+            continue
+        actionable = []
+        for item in group:
+            if item.action == "delete" and (article, item.gift_article.casefold()) in temporary_pairs:
+                messages[(article, item.gift_article)] = "Подарунок залишиться до завершення останньої активної акції."
+            else:
+                actionable.append(item)
+        gifts, local_messages = mutate_gifts(product.gifts, actionable)
+        messages.update(local_messages)
+        if gifts == list(product.gifts):
+            results[article] = (True, "")
+        else:
+            payload.append({"article": article, "gifts": gifts})
+            expected[article] = {item.gift_article.casefold(): item.action != "delete" for item in actionable}
+
+    uncertain: dict[str, str] = {}
+    for start in range(0, len(payload), batch_size):
+        batch = payload[start : start + batch_size]
+        try:
+            response = import_results(client.import_products(batch))
+            results.update(response)
+            for product in batch:
+                if product["article"] not in response:
+                    uncertain[product["article"]] = "API не повернуло результат для основного товару."
+        except HoroshopGiftsError as error:
+            for product in batch:
+                uncertain[product["article"]] = str(error)
+    if uncertain:
+        try:
+            latest = CatalogIndex.from_raw(client.export_products(sorted(uncertain)))
+        except HoroshopGiftsError:
+            for article, message in uncertain.items():
+                results[article] = (False, message)
+        else:
+            for article, message in uncertain.items():
+                product = latest.by_article.get(article)
+                present = {gift_article(gift).casefold() for gift in product.gifts} if product else set()
+                confirmed = product is not None and all((gift in present) == state for gift, state in expected[article].items())
+                results[article] = (confirmed, "Підтверджено повторною звіркою." if confirmed else message)
+    campaign_scheduler.set_permanent_pairs({
+        (article, item.gift_article.casefold()): item.action != "delete"
+        for article, group in grouped.items() if results.get(article, (False, ""))[0] for item in group
+    })
+    return results, messages
 
 
 def list_associations(credentials: Credentials, *, force_refresh: bool = False) -> dict[str, Any]:
@@ -1071,6 +1122,7 @@ async def cancel_campaign_endpoint(campaign_id: str, request: Request) -> dict[s
     ok, msg = await asyncio.to_thread(
         campaign_scheduler.cancel_campaign, campaign_id,
         remove_gifts=parse_bool(body.get("remove_gifts"), True), article=normalize(body.get("primary_article")),
+        gift=normalize(body.get("gift_article")),
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
@@ -1085,7 +1137,8 @@ async def extend_campaign_endpoint(campaign_id: str, request: Request) -> dict[s
     if end is None:
         raise HTTPException(status_code=400, detail="Вкажіть нову дату й час завершення.")
     ok, message = await asyncio.to_thread(
-        campaign_scheduler.extend_campaign, campaign_id, end, normalize(body.get("primary_article")),
+        campaign_scheduler.extend_campaign, campaign_id, end,
+        normalize(body.get("primary_article")), normalize(body.get("gift_article")),
     )
     if not ok:
         raise HTTPException(status_code=400, detail=message)
