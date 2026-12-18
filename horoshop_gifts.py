@@ -877,6 +877,7 @@ def catalog_category_directory(products: list[dict[str, Any]]) -> list[dict[str,
 
 class CatalogIndex:
     def __init__(self, products: list[CatalogProduct]) -> None:
+        products = [product for product in products if not product.article.strip().upper().endswith("-BOX-DMG")]
         self.products = products
         self.by_article = {product.article: product for product in products}
         self.by_display: dict[str, list[CatalogProduct]] = {}
@@ -1318,9 +1319,19 @@ class HoroshopClient:
         ]
 
     def import_products(self, products: list[dict[str, Any]]) -> dict[str, Any]:
-        if not products:
-            return {"status": "OK", "response": {"log": []}}
-        return self._post("/api/catalog/import/", {"token": self.token(), "products": products})
+        originals, skipped = [], []
+        for product in products:
+            article = normalize(product.get("article"))
+            if article.upper().endswith("-BOX-DMG"):
+                skipped.append({"article": article, "info": [{"code": 1, "message": "Подарунки копії оновлює BOX-DAMAGE."}]})
+            else:
+                originals.append(product)
+        result = (self._post("/api/catalog/import/", {"token": self.token(), "products": originals})
+                  if originals else {"status": "OK", "response": {"log": []}})
+        if skipped:
+            response = result.get("response") or {}
+            result["response"] = {**response, "log": [*(response.get("log") or []), *skipped]}
+        return result
 
 
 def export_cached_catalog(fields: list[str]) -> list[dict[str, Any]]:

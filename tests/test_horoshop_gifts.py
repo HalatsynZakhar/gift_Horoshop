@@ -37,6 +37,18 @@ from horoshop_gifts import (
 
 
 class HoroshopGiftsTests(unittest.TestCase):
+    def test_box_copy_cannot_make_the_original_display_article_ambiguous_or_receive_imports(self):
+        catalog = CatalogIndex.from_raw([
+            {"article": "original-box-dmg", "article_for_display": "SKU"},
+            {"article": "original", "article_for_display": "SKU"},
+        ])
+        self.assertEqual(catalog.resolve("SKU")[0].article, "original")
+        self.assertIsNone(catalog.resolve("original-box-dmg")[0])
+        client = object.__new__(HoroshopClient)
+        client.token = Mock(side_effect=AssertionError("A copy must not reach Horoshop"))
+        result = client.import_products([{"article": "original-BOX-DMG", "gifts": []}])
+        self.assertFalse(import_results(result)["original-BOX-DMG"][0])
+
     def excel_bytes(self, rows: list[tuple[object, ...]]) -> bytes:
         workbook = Workbook()
         for row in rows:
