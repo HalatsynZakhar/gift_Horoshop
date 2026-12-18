@@ -877,7 +877,7 @@ def catalog_category_directory(products: list[dict[str, Any]]) -> list[dict[str,
 
 class CatalogIndex:
     def __init__(self, products: list[CatalogProduct]) -> None:
-        products = [product for product in products if not product.article.strip().upper().endswith("-BOX-DMG")]
+        products = [product for product in products if not is_box_copy(product.article)]
         self.products = products
         self.by_article = {product.article: product for product in products}
         self.by_display: dict[str, list[CatalogProduct]] = {}
@@ -1322,7 +1322,7 @@ class HoroshopClient:
         originals, skipped = [], []
         for product in products:
             article = normalize(product.get("article"))
-            if article.upper().endswith("-BOX-DMG"):
+            if is_box_copy(article):
                 skipped.append({"article": article, "info": [{"code": 1, "message": "Подарунки копії оновлює BOX-DAMAGE."}]})
             else:
                 originals.append(product)
@@ -1334,6 +1334,10 @@ class HoroshopClient:
         return result
 
 
+def is_box_copy(article: Any) -> bool:
+    return normalize(article).upper().endswith("-BOX-DMG")
+
+
 def export_cached_catalog(fields: list[str]) -> list[dict[str, Any]]:
     from exporthub_bridge import ExportHubBridge, ExportHubUnavailableError
 
@@ -1343,7 +1347,7 @@ def export_cached_catalog(fields: list[str]) -> list[dict[str, Any]]:
         )
     except ExportHubUnavailableError as error:
         raise HoroshopGiftsError(f"Збережений експорт Хаба недоступний: {error}") from error
-    return [product for product in products if isinstance(product, dict)]
+    return [product for product in products if isinstance(product, dict) and not is_box_copy(product.get("article"))]
 
 
 def import_results(response: dict[str, Any]) -> dict[str, tuple[bool, str]]:
